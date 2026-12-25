@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AUDIO_SAMPLE_TIMEOUT_MS, useAudioPlayer } from './useAudioPlayer';
+import { AUDIO_SAMPLE_TIMEOUT_MS, useAudioPlayer, warmKeyboard, setCurrentInstrument } from './useAudioPlayer';
 
 const started = vi.fn();
 const disconnected = vi.fn();
@@ -13,8 +13,8 @@ class FakeAudioContext {
   createBuffer() { return { length: 1 }; }
   decodeAudioData() { return Promise.resolve({ length: 2 }); }
   createBufferSource() {
-    return { buffer: { length: 0 }, connect: vi.fn(), disconnect: disconnected, stop: vi.fn(),
-      start() { if (rejectStart) throw new Error('fixture'); if (this.buffer.length > 1) started('sample'); } };
+    return { buffer: { length: 0 }, playbackRate: { value: 1 }, connect: vi.fn(), disconnect: disconnected, stop: vi.fn(),
+      start() { if (rejectStart) throw new Error('fixture'); if (this.buffer.length > 1) started('sample', this.playbackRate.value); } };
   }
   createOscillator() {
     return { type: 'sine', frequency: { setValueAtTime: vi.fn() }, connect: vi.fn(), disconnect: disconnected,
@@ -35,6 +35,56 @@ afterEach(() => {
   cleanup();
   FakeAudioContext.instances.forEach((ctx) => { ctx.state = 'closed'; });
   vi.useRealTimers(); vi.unstubAllGlobals();
+});
+
+describe('instant keyboard preview', () => {
+  afterEach(() => setCurrentInstrument('acoustic_grand_piano'));
+
+  it('starts every cold press immediately, then reuses the selected instrument without replaying late notes', async () => {
+    let resolve!: (value: Response) => void;
+    vi.mocked(fetch).mockReturnValue(new Promise((done) => { resolve = done; }));
+    setCurrentInstrument('electric_guitar_clean');
+    warmKeyboard();
+    warmKeyboard();
+    const { result } = renderHook(() => useAudioPlayer({ instantPreview: true }));
+    const press = async (hz: number) => {
+      await act(async () => { expect(await result.current.playNote(hz)).toBe(true); });
+      expect(result.current.isLoading).toBe(false);
+    };
+    await press(261.6256);
+    await press(277.1826);
+    expect(started.mock.calls).toEqual([['fallback'], ['fallback']]);
+    expect(fetch).toHaveBeenCalledTimes(5);
+    await act(async () => { resolve(response() as Response); await vi.advanceTimersByTimeAsync(1250); });
+    expect(started).toHaveBeenCalledTimes(2);
+    await press(277.1826);
+    expect(started).toHaveBeenLastCalledWith('sample', 2 ** (1 / 12));
+    await press(261.6256);
+    expect(started).toHaveBeenLastCalledWith('sample', 1);
+    expect(fetch).toHaveBeenCalledTimes(5);
+    setCurrentInstrument('violin');
+    await press(261.6256);
+    expect(started).toHaveBeenLastCalledWith('fallback');
+    await press(261.6256);
+    expect(started).toHaveBeenLastCalledWith('sample', 1);
+  });
+
+  it('keeps the lesson deadline while a keyboard sample is warming and shares the late result', async () => {
+    let resolve!: (value: Response) => void;
+    vi.mocked(fetch).mockReturnValue(new Promise((done) => { resolve = done; }));
+    setCurrentInstrument('cello');
+    warmKeyboard();
+    const { result } = renderHook(() => useAudioPlayer());
+    let played!: Promise<boolean>;
+    act(() => { played = result.current.playNote(440); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(AUDIO_SAMPLE_TIMEOUT_MS); expect(await played).toBe(true); });
+    expect(started).toHaveBeenLastCalledWith('fallback');
+    await act(async () => { resolve(response() as Response); await vi.advanceTimersByTimeAsync(500); });
+    expect(started).toHaveBeenCalledOnce();
+    await act(async () => { await result.current.playNote(440); });
+    expect(started).toHaveBeenLastCalledWith('sample', 1);
+    expect(fetch).toHaveBeenCalledTimes(5);
+  });
 });
 
 describe('bounded, cancellable note playback', () => {

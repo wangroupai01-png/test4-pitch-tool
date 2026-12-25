@@ -33,7 +33,7 @@ import { getCompletedCount, getUnlockedDay } from '../features/challenge30/progr
 import { CHALLENGE_DAYS } from '../features/challenge30/content';
 import { canStudy, planDay } from '../features/training/plan';
 import { useCurriculum } from '../features/training/useCurriculum';
-import { useAudioPlayer } from '../hooks/useAudioPlayer';
+import { useAudioPlayer, warmKeyboard } from '../hooks/useAudioPlayer';
 import { getFrequency, getMidiNoteName } from '../utils/musicTheory';
 import { localDateKey } from '../utils/localDate';
 
@@ -68,7 +68,7 @@ const sharps = [
 const labels = ['Do', 'Re', 'Mi', 'Fa', 'Sol', 'La', 'Si', 'Do'];
 
 function Keyboard() {
-  const { playNote, error, notice, isLoading } = useAudioPlayer();
+  const { playNote, error, notice } = useAudioPlayer({ instantPreview: true });
   const [note, setNote] = useState<number>();
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -79,7 +79,7 @@ function Keyboard() {
     void playNote(getFrequency(midi), 0.9);
   }
   return (
-    <div className="hero-instrument">
+    <div className="hero-instrument" onPointerEnter={warmKeyboard} onFocus={warmKeyboard}>
       <div className="instrument-plane">
         <div className="keyboard-face">
           <div className="instrument-controls" aria-hidden="true">
@@ -118,13 +118,9 @@ function Keyboard() {
       <span className="keyboard-guide" aria-live="polite">
         {error
           ? '播放失败，请重试'
-          : isLoading
-            ? '正在加载音色…'
-            : notice
-              ? '正在使用基础音色'
-              : note
-                ? '正在试听 ' + getMidiNoteName(note)
-                : '点琴键，听一听'}
+          : note
+            ? `正在试听 ${getMidiNoteName(note)}${notice ? ' · 基础音色' : ''}`
+            : '点琴键，听一听'}
       </span>
     </div>
   );

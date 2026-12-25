@@ -122,18 +122,31 @@ export const AUDIO_SAMPLE_TIMEOUT_MS = 900;
 const pendingSamples = new Map<string, Promise<AudioBuffer | null>>();
 const unavailableUntil = new Map<string, number>();
 
-const loadInstrumentSample = (midi: number, instrument: InstrumentId = currentInstrument): Promise<AudioBuffer | null> => {
+// An interactive preview can keep warming in the background. A lesson that
+// shares that request must retain its own, much shorter playback deadline.
+async function withinLessonDeadline(pending: Promise<AudioBuffer | null>) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([pending, new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), AUDIO_SAMPLE_TIMEOUT_MS);
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const loadInstrumentSample = (midi: number, instrument: InstrumentId = currentInstrument, background = false): Promise<AudioBuffer | null> => {
   const clampedMidi = Math.max(21, Math.min(108, midi));
   const key = `${instrument}:${clampedMidi}`;
   const cached = audioBufferCache.get(key);
   if (cached) { audioBufferCache.delete(key); audioBufferCache.set(key, cached); return Promise.resolve(cached); }
   const pending = pendingSamples.get(key);
-  if (pending) return pending;
+  if (pending) return background ? pending : withinLessonDeadline(pending);
   if ((unavailableUntil.get(key) ?? 0) > Date.now()) return Promise.resolve(null);
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout>;
   const deadline = new Promise<null>((resolve) => {
-    timer = setTimeout(() => { controller.abort(); resolve(null); }, AUDIO_SAMPLE_TIMEOUT_MS);
+    timer = setTimeout(() => { controller.abort(); resolve(null); }, background ? 6000 : AUDIO_SAMPLE_TIMEOUT_MS);
   });
   const request = (async () => {
     try {
@@ -157,6 +170,22 @@ const loadInstrumentSample = (midi: number, instrument: InstrumentId = currentIn
   pendingSamples.set(key, shared);
   return shared;
 };
+
+// Five samples cover C4–C5. Adjacent keys transpose by at most a semitone.
+// Pitch-shifted buffers never enter the exact-note cache used for lessons.
+const keyboardSamples = [60, 63, 66, 69, 72];
+export function warmKeyboard() {
+  for (const midi of keyboardSamples) void loadInstrumentSample(midi, currentInstrument, true);
+}
+
+function keyboardVoice(midi: number, instrument: InstrumentId) {
+  const exact = audioBufferCache.get(`${instrument}:${midi}`);
+  if (exact) return { buffer: exact, rate: 1 };
+  const anchor = Math.round(midi / 3) * 3;
+  const buffer = audioBufferCache.get(`${instrument}:${anchor}`);
+  if (!buffer) void loadInstrumentSample(anchor, instrument, true);
+  return { buffer, rate: 2 ** ((midi - anchor) / 12) };
+}
 
 // Preload common notes for an instrument with progress callback
 const preloadCommonNotes = async (
@@ -201,7 +230,7 @@ interface ActiveNote {
   gainNode: GainNode;
 }
 
-export const useAudioPlayer = () => {
+export const useAudioPlayer = ({ instantPreview = false } = {}) => {
   const activeNotes = useRef(new Set<ActiveNote>());
   const playback = useRef(0);
   const pendingCount = useRef(0);
@@ -229,7 +258,7 @@ export const useAudioPlayer = () => {
     if (!layer) stopCurrentNote();
     const session = playback.current;
     pendingCount.current += 1;
-    setIsLoading(true);
+    if (!instantPreview) setIsLoading(true);
     setError(null);
     setNotice(null);
     let resumeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -249,14 +278,20 @@ export const useAudioPlayer = () => {
       setIsReady(true);
       audioActivated = true;
       const midi = Math.round(12 * Math.log2(frequency / 440) + 69);
-      const buffer = await loadInstrumentSample(midi, instrument || currentInstrument);
+      const selected = instrument ?? currentInstrument;
+      const { buffer, rate } = instantPreview
+        ? keyboardVoice(midi, selected)
+        : { buffer: await loadInstrumentSample(midi, selected), rate: 1 };
       if (session !== playback.current || !mounted.current) return false;
       if (ctx.state !== 'running') throw new Error('Audio stopped while loading');
       const gainNode = ctx.createGain();
       const voice = buffer ? ctx.createBufferSource() : ctx.createOscillator();
       const length = Math.max(0.08, Math.min(duration, 15));
-      if (buffer) (voice as AudioBufferSourceNode).buffer = buffer;
-      else {
+      if (buffer) {
+        const sample = voice as AudioBufferSourceNode;
+        sample.buffer = buffer;
+        if (rate !== 1) sample.playbackRate.value = rate;
+      } else {
         const oscillator = voice as OscillatorNode;
         oscillator.type = 'sine';
         oscillator.frequency.setValueAtTime(frequency, ctx.currentTime);
@@ -298,7 +333,7 @@ export const useAudioPlayer = () => {
         setIsLoading(pendingCount.current > 0);
       }
     }
-  }, [stopCurrentNote]);
+  }, [instantPreview, stopCurrentNote]);
 
   useEffect(() => {
     mounted.current = true;
