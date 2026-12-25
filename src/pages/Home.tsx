@@ -73,11 +73,11 @@ export const Home = () => {
           <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 w-[120%] h-[120%] bg-white/50 blur-3xl -z-10 rounded-full"></div>
 
           <h1 className="text-4xl sm:text-5xl md:text-8xl font-black text-dark mb-4 md:mb-6 tracking-tight drop-shadow-sm relative">
-            音高大师<br/>
-            <span className="text-white bg-primary px-4 md:px-6 py-1 border-3 border-dark shadow-neo inline-block rotate-2 mt-2 md:mt-4 transform hover:rotate-3 transition-transform text-2xl sm:text-3xl md:text-6xl">PitchMaster</span>
+            每日练耳<br/>
+            <span className="text-white bg-primary px-4 md:px-6 py-1 border-3 border-dark shadow-neo inline-block rotate-2 mt-2 md:mt-4 transform hover:rotate-3 transition-transform text-2xl sm:text-3xl md:text-6xl">Melody Challenger</span>
           </h1>
           <p className="text-base sm:text-lg md:text-2xl font-bold text-dark max-w-lg mx-auto bg-white border-3 border-dark p-4 md:p-6 shadow-neo-sm -rotate-1 mt-4 md:mt-8 relative z-10">
-            你的私人音准训练师。拒绝枯燥，开始游戏！
+            选一种练法，听辨音高或跟着唱。
           </p>
         </MotionDiv>
 

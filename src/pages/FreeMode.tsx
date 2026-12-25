@@ -16,17 +16,19 @@ interface Recording {
   url: string;
   duration: number;
   timestamp: Date;
+  referenceMidi?: number;
 }
 
 export const FreeMode = () => {
   const navigate = useNavigate();
   const { startListening, stopListening, isListening, isStarting, pitch, mediaStream, error: microphoneError } = usePitchDetector();
-  const { playNote } = useAudioPlayer();
+  const { playNote, stopCurrentNote, error: audioError, notice: audioNotice } = useAudioPlayer();
   
   // 音域测试状态
   const [lowestMidi, setLowestMidi] = useState<number | null>(null);
   const [highestMidi, setHighestMidi] = useState<number | null>(null);
   const [isRangeTesting, setIsRangeTesting] = useState(false);
+  const [rangeSaved, setRangeSaved] = useState(false);
   
   // 录音状态
   const [isRecording, setIsRecording] = useState(false);
@@ -64,6 +66,7 @@ export const FreeMode = () => {
     setLowestMidi(null);
     setHighestMidi(null);
     setIsRangeTesting(true);
+    setRangeSaved(false);
     if (!isListening) {
       startListening();
     }
@@ -133,6 +136,7 @@ export const FreeMode = () => {
         url,
         duration: finalDuration,
         timestamp: new Date(),
+        ...(showTargetLine ? { referenceMidi: targetMidi } : {}),
       };
       const next = [newRecording, ...recordingsRef.current];
       next.slice(5).forEach((recording) => URL.revokeObjectURL(recording.url));
@@ -169,6 +173,7 @@ export const FreeMode = () => {
   
   // 播放录音
   const playRecording = (recording: Recording) => {
+    stopCurrentNote();
     if (audioRef.current) {
       audioRef.current.pause();
     }
@@ -243,14 +248,17 @@ export const FreeMode = () => {
 
   return (
     <div className="min-h-screen bg-light-bg flex flex-col p-3 md:p-8">
-      {(microphoneError || recordingError) && (
+      {(microphoneError || recordingError || audioError) && (
         <div role="alert" className="mx-auto mb-4 w-full max-w-4xl rounded-xl border-3 border-dark bg-red-50 p-4 font-bold text-red-700 shadow-neo-sm">
-          {microphoneError || recordingError}
+          {microphoneError || recordingError || audioError}
         </div>
       )}
+      {audioNotice && <p role="status" className="mx-auto mb-3 text-xs text-slate-500">{audioNotice}</p>}
+      {rangeSaved && <div className="mx-auto mb-4 flex w-full max-w-4xl flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#201e39] p-4 text-sm text-white"><span>音域已保存在这台设备，可用于更合适的哼唱练习。</span><button className="font-bold text-[#b6edda]" onClick={() => navigate('/sing')}>用这个音域去练习 →</button></div>}
       {/* Header */}
       <header className="mb-4 md:mb-8 flex items-center justify-between gap-2">
         <Button 
+          aria-label="返回"
           onClick={() => navigate('/practice')}
           variant="ghost"
           size="sm"
@@ -336,7 +344,12 @@ export const FreeMode = () => {
                     <Button size="sm" variant="outline" onClick={resetRange} className="text-xs !px-2 !py-1">
                       <RotateCcw className="w-3 h-3" />
                     </Button>
-                    <Button size="sm" variant="secondary" onClick={() => setIsRangeTesting(false)} className="text-xs !px-2 !py-1">
+                    <Button size="sm" variant="secondary" onClick={() => {
+                      setIsRangeTesting(false);
+                      if (lowestMidi !== null && highestMidi !== null) {
+                        try { localStorage.setItem('melody_comfort_range', JSON.stringify({ min: Math.min(84, Math.max(36, lowestMidi)), max: Math.max(36, Math.min(84, highestMidi)) })); setRangeSaved(true); } catch { setRangeSaved(false); }
+                      }
+                    }} className="text-xs !px-2 !py-1">
                       完成
                     </Button>
                   </>
@@ -431,6 +444,7 @@ export const FreeMode = () => {
                     >
                       <Play className="w-3 h-3" />
                     </Button>
+                    {recording.referenceMidi !== undefined && <button aria-label="听录音参考音" className="shrink-0 text-xs font-bold text-[#6845e6]" onClick={() => { audioRef.current?.pause(); setPlayingId(null); void playNote(getFrequency(recording.referenceMidi!), 1); }}>原音</button>}
                     <div className="flex-1 min-w-0">
                       <p className="text-xs font-bold truncate">录音 #{recordings.length - index}</p>
                       <p className="text-xs text-slate-400">{formatDuration(recording.duration)}</p>

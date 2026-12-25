@@ -16,8 +16,8 @@
 
 @layer utilities {
   .pattern-grid-lg {
-    background-image: radial-gradient(#7F5AF0 2px, transparent 2px);
-    background-size: 30px 30px;
+    background-image: radial-gradient(#e1ddf4 .8px, transparent 1px);
+    background-size: 22px 22px;
   }
   
   /* Hide scrollbar but keep functionality */
@@ -38,22 +38,13 @@
   }
 }
 
-/* Custom scrollbar for desktop */
-@media (min-width: 768px) {
-  ::-webkit-scrollbar {
-    width: 12px;
-  }
-  ::-webkit-scrollbar-track {
-    background: #FFFFFE;
-    border-left: 3px solid #16161a;
-  }
-  ::-webkit-scrollbar-thumb {
-    background: #16161a;
-    border: 3px solid #FFFFFE; 
-  }
-  ::-webkit-scrollbar-thumb:hover {
-    background: #7F5AF0;
-  }
+html { scrollbar-color: #c6c4d7 transparent; scrollbar-width: thin; }
+html body { -webkit-font-smoothing:antialiased; color:#201e39; }
+body .border-dark:not(.border-transparent) { border-color:rgba(41,35,80,.15); }
+body .border-3.border-dark { border-width: 1px; }
+body button:focus-visible, body a:focus-visible, body input:focus-visible {outline:3px solid #8676f3; outline-offset:3px}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
 }
 
 /* Mobile scrollbar - smaller and less obtrusive */

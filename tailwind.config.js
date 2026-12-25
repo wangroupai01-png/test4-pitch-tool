@@ -8,30 +8,30 @@ export default {
     extend: {
       colors: {
         primary: {
-          DEFAULT: '#7F5AF0', // Vivid Purple
-          hover: '#6644C0',
+          DEFAULT: '#6845E6', // Vivid Purple
+          hover: '#5234cb',
         },
         secondary: {
-          DEFAULT: '#2CB67D', // Fresh Green
+          DEFAULT: '#18845f', // Fresh Green
           hover: '#249665',
         },
         accent: {
           DEFAULT: '#FF8906', // Bright Orange
           hover: '#E57A00',
         },
-        dark: '#16161a',
+        dark: '#211f39',
         background: '#FFFFFE', // Pure white, but we will use a colorful grid
         surface: '#FFFFFE',
-        'light-bg': '#E3F2FD', // Light Blue for page background
+        'light-bg': '#F6F6FB', // Light Blue for page background
       },
       fontFamily: {
         sans: ['Inter', 'system-ui', 'sans-serif'],
         mono: ['JetBrains Mono', 'monospace'],
       },
       boxShadow: {
-        'neo': '4px 4px 0px 0px rgba(22, 22, 26, 1)', // Darker shadow color
-        'neo-sm': '2px 2px 0px 0px rgba(22, 22, 26, 1)',
-        'neo-lg': '8px 8px 0px 0px rgba(22, 22, 26, 1)',
+        'neo': '0px 5px 18px -6px rgba(32, 27, 76, .15)', // Darker shadow color
+        'neo-sm': '0px 2px 6px rgba(32, 27, 76, .08)',
+        'neo-lg': '0px 10px 32px -10px rgba(32, 27, 76, .18)',
       },
       borderWidth: {
         '3': '3px',

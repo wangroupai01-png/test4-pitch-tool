@@ -1,468 +1,260 @@
-import { useState, useEffect, useEffectEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Music, Headphones, Target, Sparkles, Volume2, Check, ChevronRight } from 'lucide-react';
-import { onboardingFields, recommendation } from '../utils/onboarding';
-import { useManagedTimeouts } from '../hooks/useManagedTimeouts';
-import { Button } from '../components/ui/Button';
+import { useEffect, useRef, useState } from 'react';
+import { useNavigate, Link } from 'react-router-dom';
+import {
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  CircleHelp,
+  Headphones,
+  Play,
+  RefreshCw,
+  Volume2,
+} from 'lucide-react';
+import { Brand } from '../components/game/XPBar';
 import { useAudioPlayer } from '../hooks/useAudioPlayer';
 import { supabase } from '../lib/supabase';
 import { useUserStore } from '../store/useUserStore';
+import { getFrequency } from '../utils/musicTheory';
+import { recommendation, onboardingFields } from '../utils/onboarding';
+import { storeGoal, loadGoal } from '../features/training/plan';
 
-// 类型断言解决 framer-motion 类型问题
-const MotionDiv = motion.div as any;
-const MotionH1 = motion.h1 as any;
-const MotionP = motion.p as any;
-const MotionButton = motion.button as any;
-
-// 能力测试题目
-const TEST_QUESTIONS = [
+interface Probe {
+  question: string;
+  hint: string;
+  low: number;
+  options: string[];
+  offsets: number[];
+  explanation: string;
+}
+// Independent intervals. Each trial starts from a fresh reference, never from the previous trial.
+const probes: Probe[] = [
   {
-    id: 1,
-    type: 'identify',
-    targetMidi: 60, // C4
-    options: [
-      { midi: 60, label: 'C4 (Do)' },
-      { midi: 62, label: 'D4 (Re)' },
-      { midi: 64, label: 'E4 (Mi)' },
-      { midi: 65, label: 'F4 (Fa)' },
-    ],
-    difficulty: 'easy',
+    question: '第二个音更高，还是更低？',
+    hint: '先听两个音，只判断高低方向。',
+    low: 64,
+    options: ['更高', '更低'],
+    offsets: [5, -5],
+    explanation: '两个音相隔 5 个半音。听第二个音相对于第一个音的方向。',
   },
   {
-    id: 2,
-    type: 'identify',
-    targetMidi: 67, // G4
-    options: [
-      { midi: 64, label: 'E4 (Mi)' },
-      { midi: 65, label: 'F4 (Fa)' },
-      { midi: 67, label: 'G4 (Sol)' },
-      { midi: 69, label: 'A4 (La)' },
-    ],
-    difficulty: 'easy',
+    question: '第二个音发生了什么变化？',
+    hint: '这次的距离更小，留意音高有没有变化。',
+    low: 64,
+    options: ['升高', '没有变化', '降低'],
+    offsets: [1, 0, -1],
+    explanation: '半音是钢琴上紧挨着的两个键之间的音高距离，黑键也算。',
   },
   {
-    id: 3,
-    type: 'identify',
-    targetMidi: 72, // C5
-    options: [
-      { midi: 69, label: 'A4 (La)' },
-      { midi: 71, label: 'B4 (Ti)' },
-      { midi: 72, label: 'C5 (高Do)' },
-      { midi: 74, label: 'D5 (高Re)' },
-    ],
-    difficulty: 'medium',
+    question: '从 Do 出发，第二个音是什么？',
+    hint: '第一个音是 C4（Do）。在心里接着唱一遍 Do、Re、Mi。',
+    low: 60,
+    options: ['C4 · Do', 'D4 · Re', 'E4 · Mi'],
+    offsets: [0, 2, 4],
+    explanation: 'Re 比 Do 高两个半音，Mi 比 Do 高四个半音。',
   },
   {
-    id: 4,
-    type: 'identify',
-    targetMidi: 55, // G3
-    options: [
-      { midi: 52, label: 'E3 (低Mi)' },
-      { midi: 53, label: 'F3 (低Fa)' },
-      { midi: 55, label: 'G3 (低Sol)' },
-      { midi: 57, label: 'A3 (低La)' },
-    ],
-    difficulty: 'medium',
+    question: '这两个音相隔几度？',
+    hint: '第一个音是 C4，第二个音在它上方。',
+    low: 60,
+    options: ['大三度', '纯四度', '纯五度'],
+    offsets: [4, 5, 7],
+    explanation: '大三度、纯四度和纯五度分别相隔 4、5 和 7 个半音。',
   },
   {
-    id: 5,
-    type: 'identify',
-    targetMidi: 76, // E5
-    options: [
-      { midi: 74, label: 'D5' },
-      { midi: 76, label: 'E5' },
-      { midi: 77, label: 'F5' },
-      { midi: 79, label: 'G5' },
-    ],
-    difficulty: 'hard',
+    question: '最后一组，听出音程的细微区别。',
+    hint: '试着听出音程的宽窄。需要时可以重听。',
+    low: 62,
+    options: ['纯四度', '增四度', '纯五度'],
+    offsets: [5, 6, 7],
+    explanation: '增四度相隔 6 个半音，比纯四度宽半音，比纯五度窄半音。',
   },
 ];
-
-// 每日目标选项
-const DAILY_GOALS = [
-  { minutes: 5, label: '每天5分钟', desc: '轻松入门', icon: '🌱' },
-  { minutes: 10, label: '每天10分钟', desc: '稳步提升', icon: '🌿', recommended: true },
-  { minutes: 15, label: '每天15分钟', desc: '快速进阶', icon: '🌳' },
-];
-
-// MIDI 转频率
-const midiToFrequency = (midi: number) => 440 * Math.pow(2, (midi - 69) / 12);
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export const Onboarding = () => {
   const navigate = useNavigate();
-  const { playNote } = useAudioPlayer();
-  const user = useUserStore((state) => state.user);
-  const setOnboardingCompleted = useUserStore((state) => state.setOnboardingCompleted);
-  
-  const [step, setStep] = useState<'welcome' | 'test' | 'result' | 'goal'>('welcome');
-  const [currentQuestion, setCurrentQuestion] = useState(0);
+  const { user, setOnboardingCompleted } = useUserStore();
+  const scope = user?.id ?? 'guest';
+  const { playNote, stopCurrentNote, notice } = useAudioPlayer();
+  const [index, setIndex] = useState(0);
   const [score, setScore] = useState(0);
-  const [selectedAnswer, setSelectedAnswer] = useState<number | null>(null);
-  const [showFeedback, setShowFeedback] = useState(false);
-  const [dailyGoal, setDailyGoal] = useState(10);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
-
-  const [saveError, setSaveError] = useState(false);
-  const { schedule } = useManagedTimeouts();
-
-  const handlePlayNote = async (midi: number) => {
-    if (isPlaying) return;
-    setIsPlaying(true);
-    const freq = midiToFrequency(midi);
-    await playNote(freq, 1.2);
-    schedule(() => setIsPlaying(false), 1200);
-  };
-  const playPrompt = useEffectEvent((midi: number) => { void handlePlayNote(midi); });
-
-  // 自动播放当前题目
-  useEffect(() => {
-    if (step === 'test' && currentQuestion < TEST_QUESTIONS.length) {
-      const timer = setTimeout(() => {
-        playPrompt(TEST_QUESTIONS[currentQuestion].targetMidi);
-      }, 500);
-      return () => clearTimeout(timer);
-    }
-  }, [step, currentQuestion]);
-
-  // 选择答案
-  const handleSelectAnswer = (midi: number) => {
-    if (showFeedback) return;
-    
-    setSelectedAnswer(midi);
-    const isCorrect = midi === TEST_QUESTIONS[currentQuestion].targetMidi;
-    if (isCorrect) {
-      setScore(prev => prev + 1);
-    }
-    setShowFeedback(true);
-    
-    // 延迟进入下一题
-    schedule(() => {
-      if (currentQuestion < TEST_QUESTIONS.length - 1) {
-        setCurrentQuestion(prev => prev + 1);
-        setSelectedAnswer(null);
-        setShowFeedback(false);
-      } else {
-        setStep('result');
-      }
-    }, 1000);
-  };
-
-  const ability = recommendation(score);
-  const finish = async (skipped: boolean) => {
-    if (isSaving) return;
-    setIsSaving(true);
-    setSaveError(false);
+  const [selection, setSelection] = useState<number | null>(null);
+  const [answers] = useState(() => probes.map((p) => Math.floor(Math.random() * p.options.length)));
+  const [heard, setHeard] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [goal, choose] = useState(() => loadGoal(scope).minutes);
+  const token = useRef(0);
+  const q = probes[index];
+  const correct = answers[index];
+  const result = recommendation(score);
+  useEffect(
+    () => () => {
+      token.current++;
+      stopCurrentNote();
+    },
+    [stopCurrentNote],
+  );
+  async function listen() {
+    if (busy) return;
+    const id = ++token.current;
+    setBusy(true);
+    setError('');
     try {
-      const fields = onboardingFields(score, dailyGoal);
+      if (!(await playNote(getFrequency(q.low), 0.65))) throw new Error();
+      await wait(820);
+      if (id !== token.current) return;
+      if (!(await playNote(getFrequency(q.low + q.offsets[correct]), 0.7))) throw new Error();
+      await wait(720);
+      if (id === token.current) setHeard(true);
+    } catch {
+      if (id === token.current) setError('声音未能播放。请检查设备音量后重试，或先进入学习中心。');
+    } finally {
+      if (id === token.current) setBusy(false);
+    }
+  }
+  const submit = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const fields = onboardingFields(score, goal);
       if (user) {
-        const { error } = await supabase.from('user_onboarding').upsert({
-          user_id: user.id,
-          onboarding_completed: true,
-          onboarding_completed_at: new Date().toISOString(),
-          ...(skipped ? { onboarding_step: 0 } : fields),
-        }, { onConflict: 'user_id' });
-        if (error) throw error;
-      } else {
-        if (!skipped) {
-          localStorage.setItem('onboarding_ability_level', fields.ability_level);
-          localStorage.setItem('onboarding_ability_score', String(score));
-          localStorage.setItem('onboarding_data', JSON.stringify({
-            score, dailyGoal, recommendedSkill: ability.skill,
-          }));
-        }
-        localStorage.setItem('onboarding_completed', 'true');
+        const { error: failure } = await supabase
+          .from('user_onboarding')
+          .upsert(
+            {
+              user_id: user.id,
+              onboarding_completed: true,
+              onboarding_completed_at: new Date().toISOString(),
+              ...fields,
+            },
+            { onConflict: 'user_id' },
+          );
+        if (failure) throw failure;
       }
+      const stored = storeGoal(scope, { minutes: goal, skill: result.skill, score }, true);
+      if (!stored && !user) throw new Error();
       setOnboardingCompleted();
       navigate('/learn', { replace: true });
     } catch {
-      setSaveError(true);
-    } finally {
-      setIsSaving(false);
+      setError('暂时无法保存计划，请检查网络和浏览器存储。你的成绩还在，可以重试。');
+      setBusy(false);
     }
   };
-
   return (
-    <div className="min-h-screen bg-gradient-to-br from-primary/10 via-light-bg to-secondary/10 flex items-center justify-center p-4">
-      {saveError && <div role="alert" className="fixed top-4 z-50 rounded-xl border-2 border-dark bg-white p-3 font-bold text-red-700">引导设置保存失败，请检查网络后重试。</div>}
-      <AnimatePresence mode="wait">
-        {/* Step 1: 欢迎页 */}
-        {step === 'welcome' && (
-          <MotionDiv
-            key="welcome"
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -20 }}
-            className="max-w-md w-full bg-white rounded-2xl border-4 border-dark shadow-[8px_8px_0_#000] p-8 text-center"
-          >
-            <MotionDiv
-              initial={{ scale: 0 }}
-              animate={{ scale: 1 }}
-              transition={{ delay: 0.2, type: 'spring' }}
-              className="w-24 h-24 bg-primary rounded-full flex items-center justify-center mx-auto mb-6"
-            >
-              <Music className="w-12 h-12 text-white" />
-            </MotionDiv>
-            
-            <MotionH1
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ delay: 0.3 }}
-              className="text-3xl font-bold text-dark mb-4"
-            >
-              欢迎来到 Melody Challenger
-            </MotionH1>
-            
-            <MotionP
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ delay: 0.4 }}
-              className="text-dark/70 text-lg mb-8"
-            >
-              「让每个人都能拥有好音感」
-            </MotionP>
-            
-            <MotionDiv
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ delay: 0.5 }}
-              className="space-y-4"
-            >
-              <Button
-                onClick={() => setStep('test')}
-                className="w-full py-4 text-lg"
-              >
-                开始我的音乐之旅
-                <ChevronRight className="w-5 h-5 ml-2" />
-              </Button>
-              
-              <button
-                disabled={isSaving} onClick={() => finish(true)}
-                className="text-dark/50 hover:text-dark text-sm transition-colors"
-              >
-                跳过引导，直接开始
-              </button>
-            </MotionDiv>
-          </MotionDiv>
-        )}
-
-        {/* Step 2: 能力测试 */}
-        {step === 'test' && (
-          <MotionDiv
-            key="test"
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -20 }}
-            className="max-w-md w-full bg-white rounded-2xl border-4 border-dark shadow-[8px_8px_0_#000] p-8"
-          >
-            <div className="flex items-center gap-3 mb-6">
-              <Headphones className="w-8 h-8 text-primary" />
-              <div>
-                <h2 className="text-xl font-bold text-dark">快速音感测试</h2>
-                <p className="text-dark/60 text-sm">听一听，找到正确的音</p>
-              </div>
-            </div>
-            
-            {/* 进度条 */}
-            <div className="flex gap-2 mb-6">
-              {TEST_QUESTIONS.map((_, idx) => (
-                <div
-                  key={idx}
-                  className={`h-2 flex-1 rounded-full transition-colors ${
-                    idx < currentQuestion ? 'bg-secondary' :
-                    idx === currentQuestion ? 'bg-primary' : 'bg-gray-200'
-                  }`}
-                />
-              ))}
-            </div>
-            
-            <div className="text-center mb-6">
-              <p className="text-dark/60 text-sm mb-2">
-                第 {currentQuestion + 1} / {TEST_QUESTIONS.length} 题
-              </p>
-              <p className="text-dark/80">
-                💡 不用担心，这不是考试，只是帮你找到起点
-              </p>
-            </div>
-            
-            {/* 播放按钮 */}
-            <MotionButton
-              whileHover={{ scale: 1.05 }}
-              whileTap={{ scale: 0.95 }}
-              onClick={() => handlePlayNote(TEST_QUESTIONS[currentQuestion].targetMidi)}
-              disabled={isPlaying}
-              className={`w-full py-6 rounded-xl border-3 border-dark mb-6 flex items-center justify-center gap-3 transition-colors ${
-                isPlaying ? 'bg-primary/20' : 'bg-primary/10 hover:bg-primary/20'
-              }`}
-            >
-              <Volume2 className={`w-8 h-8 text-primary ${isPlaying ? 'animate-pulse' : ''}`} />
-              <span className="text-lg font-bold text-dark">
-                {isPlaying ? '正在播放...' : '点击播放音符'}
+    <div className="placement-page">
+      <div className="placement-top">
+        <Brand />
+        <Link to="/learn">
+          <ArrowLeft size={16} />
+          返回学习中心
+        </Link>
+      </div>
+      <main className="placement-panel">
+        {q ? (
+          <>
+            <div className="placement-tag">
+              <span>
+                <Headphones size={17} />
+                听力小测
               </span>
-            </MotionButton>
-            
-            {/* 选项 */}
-            <div className="grid grid-cols-2 gap-3">
-              {TEST_QUESTIONS[currentQuestion].options.map((option) => {
-                const isSelected = selectedAnswer === option.midi;
-                const isCorrect = option.midi === TEST_QUESTIONS[currentQuestion].targetMidi;
-                const showResult = showFeedback && (isSelected || isCorrect);
-                
-                return (
-                  <MotionButton
-                    key={option.midi}
-                    whileHover={!showFeedback ? { scale: 1.02 } : undefined}
-                    whileTap={!showFeedback ? { scale: 0.98 } : undefined}
-                    onClick={() => handleSelectAnswer(option.midi)}
-                    disabled={showFeedback}
-                    className={`p-4 rounded-xl border-3 font-bold transition-all ${
-                      showResult
-                        ? isCorrect
-                          ? 'bg-secondary/20 border-secondary text-secondary'
-                          : isSelected
-                            ? 'bg-red-100 border-red-400 text-red-600'
-                            : 'border-gray-200 text-dark/60'
-                        : isSelected
-                          ? 'bg-primary/20 border-primary'
-                          : 'border-dark hover:border-primary hover:bg-primary/5'
-                    }`}
-                  >
-                    {showResult && isCorrect && <Check className="w-4 h-4 inline mr-1" />}
-                    {option.label}
-                  </MotionButton>
-                );
-              })}
+              <b>
+                {index + 1} / {probes.length}
+              </b>
             </div>
-          </MotionDiv>
-        )}
-
-        {/* Step 3: 测试结果 */}
-        {step === 'result' && (
-          <MotionDiv
-            key="result"
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -20 }}
-            className="max-w-md w-full bg-white rounded-2xl border-4 border-dark shadow-[8px_8px_0_#000] p-8 text-center"
-          >
-            <MotionDiv
-              initial={{ scale: 0 }}
-              animate={{ scale: 1 }}
-              transition={{ type: 'spring' }}
-              className="w-20 h-20 bg-secondary/20 rounded-full flex items-center justify-center mx-auto mb-4"
-            >
-              <Sparkles className="w-10 h-10 text-secondary" />
-            </MotionDiv>
-            
-            <h2 className="text-2xl font-bold text-dark mb-2">测试完成！</h2>
-            
-            {/* 等级徽章 */}
-            <div className="inline-flex items-center gap-2 bg-primary text-white px-4 py-2 rounded-full font-bold text-lg mb-4">
-              <span>🎵</span>
-              <span>{ability.level}</span>
-            </div>
-            
-            {/* 得分详情 */}
-            <div className="bg-gray-50 rounded-xl p-4 mb-4">
-              <div className="flex justify-center gap-8 mb-3">
-                <div className="text-center">
-                  <p className="text-3xl font-black text-primary">{score}</p>
-                  <p className="text-sm text-dark/60">正确</p>
-                </div>
-                <div className="text-center">
-                  <p className="text-3xl font-black text-dark/40">{TEST_QUESTIONS.length - score}</p>
-                  <p className="text-sm text-dark/60">错误</p>
-                </div>
-                <div className="text-center">
-                  <p className="text-3xl font-black text-secondary">{Math.round(score / TEST_QUESTIONS.length * 100)}%</p>
-                  <p className="text-sm text-dark/60">正确率</p>
-                </div>
-              </div>
-            </div>
-            
-            {/* 推荐信息 */}
-            <div className="bg-primary/10 rounded-xl p-4 mb-6 text-left">
-              <p className="text-sm text-dark/60 mb-1">💡 专属学习建议</p>
-              <p className="text-dark font-medium mb-2">
-                {ability.message}
-              </p>
-              <div className="flex items-center gap-2 text-primary">
-                <Music className="w-4 h-4" />
-                <span className="font-bold text-sm">推荐课程「{ability.name}」</span>
-              </div>
-            </div>
-            
-            <Button
-              onClick={() => setStep('goal')}
-              className="w-full py-4"
-            >
-              设定学习目标
-              <ChevronRight className="w-5 h-5 ml-2" />
-            </Button>
-          </MotionDiv>
-        )}
-
-        {/* Step 4: 目标设定 */}
-        {step === 'goal' && (
-          <MotionDiv
-            key="goal"
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -20 }}
-            className="max-w-md w-full bg-white rounded-2xl border-4 border-dark shadow-[8px_8px_0_#000] p-8"
-          >
-            <div className="flex items-center gap-3 mb-6">
-              <Target className="w-8 h-8 text-accent" />
-              <div>
-                <h2 className="text-xl font-bold text-dark">设定学习目标</h2>
-                <p className="text-dark/60 text-sm">每天花多少时间练习？</p>
-              </div>
-            </div>
-            
-            <div className="space-y-3 mb-8">
-              {DAILY_GOALS.map((goal) => (
-                <MotionButton
-                  key={goal.minutes}
-                  whileHover={{ scale: 1.02 }}
-                  whileTap={{ scale: 0.98 }}
-                  onClick={() => setDailyGoal(goal.minutes)}
-                  className={`w-full p-4 rounded-xl border-3 flex items-center justify-between transition-all ${
-                    dailyGoal === goal.minutes
-                      ? 'border-primary bg-primary/10'
-                      : 'border-gray-200 hover:border-primary/50'
-                  }`}
-                >
-                  <div className="flex items-center gap-3">
-                    <span className="text-2xl">{goal.icon}</span>
-                    <div className="text-left">
-                      <p className="font-bold text-dark">{goal.label}</p>
-                      <p className="text-sm text-dark/60">{goal.desc}</p>
-                    </div>
-                  </div>
-                  {goal.recommended && (
-                    <span className="bg-secondary text-white text-xs px-2 py-1 rounded-full">
-                      推荐
-                    </span>
-                  )}
-                  {dailyGoal === goal.minutes && (
-                    <Check className="w-5 h-5 text-primary" />
-                  )}
-                </MotionButton>
+            <div className="placement-steps">
+              {probes.map((item, i) => (
+                <i key={item.question} className={i <= index ? 'active' : ''} />
               ))}
             </div>
-            
-            <Button
-              onClick={() => finish(false)}
-              disabled={isSaving}
-              className="w-full py-4 text-lg"
-            >
-              {isSaving ? '保存中...' : '开始第一课'}
-              {!isSaving && <Sparkles className="w-5 h-5 ml-2" />}
-            </Button>
-          </MotionDiv>
+            <h1>{q.question}</h1>
+            <p>{q.hint}</p>
+            <button type="button" className="placement-play" onClick={listen} disabled={busy}>
+              {busy ? (
+                <Volume2 size={24} />
+              ) : heard ? (
+                <RefreshCw size={20} />
+              ) : (
+                <Play size={21} fill="currentColor" />
+              )}
+              {busy ? '正在播放…' : heard ? '再听一遍' : '播放两个音'}
+            </button>
+            {notice && <small className="block text-center my-2">{notice}</small>}
+            <div className="placement-answers">
+              {q.options.map((option, i) => (
+                <button
+                  key={option}
+                  disabled={!heard || selection !== null || busy}
+                  className={
+                    selection !== null ? (i === correct ? 'correct' : i === selection ? 'wrong' : '') : ''
+                  }
+                  onClick={() => {
+                    if (selection !== null || !heard || busy) return;
+                    setSelection(i);
+                    if (i === correct) setScore((n) => n + 1);
+                  }}
+                >
+                  {option}
+                </button>
+              ))}
+            </div>
+            {selection !== null ? (
+              <>
+                <section className="placement-tip" role="status">
+                  <b>{selection === correct ? '听对了。' : '答案是「' + q.options[correct] + '」。'}</b>{' '}
+                  {q.explanation}
+                </section>
+                <button
+                  className="solid-action"
+                  onClick={() => {
+                    token.current++;
+                    stopCurrentNote();
+                    setError('');
+                    setBusy(false);
+                    setIndex((i) => i + 1);
+                    setHeard(false);
+                    setSelection(null);
+                  }}
+                >
+                  {index === 4 ? '查看推荐' : '下一题'} <ArrowRight size={18} />
+                </button>
+              </>
+            ) : (
+              <p className="placement-note">
+                <CircleHelp size={15} />共 5 题，不限时。结果只用于推荐学习起点。
+              </p>
+            )}
+          </>
+        ) : (
+          <>
+            <div className="placement-tag">
+              <span>
+                <CheckCircle2 size={18} />
+                测评完成
+              </span>
+              <b>{score} / 5 题正确</b>
+            </div>
+            <h1>从「{result.name}」开始</h1>
+            <p>{result.message}</p>
+            <h2>每天想练多久？</h2>
+            <div className="goal-options">
+              {[5, 10, 15].map((n) => (
+                <button key={n} aria-pressed={goal === n} onClick={() => choose(n)}>
+                  {n} 分钟<small>约 {n / 5} 项练习</small>
+                </button>
+              ))}
+            </div>
+            <button className="solid-action" onClick={submit} disabled={busy}>
+              {busy ? '保存中…' : '查看今日计划'} <ArrowRight size={17} />
+            </button>
+            <p className="placement-note">
+              {user ? '稍后可以在学习中心调整目标。' : '计划保存在此浏览器，随时可以调整。'}
+            </p>
+          </>
         )}
-      </AnimatePresence>
+        {error && <p role="alert">{error}</p>}
+      </main>
     </div>
   );
 };

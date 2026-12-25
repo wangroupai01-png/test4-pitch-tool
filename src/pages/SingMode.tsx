@@ -29,7 +29,7 @@ const getDifficultyConfig = (level: number) => {
   // 音域随关卡扩展
   const minMidi = Math.max(48, 53 - Math.floor(level / 5) * 2);
   const maxMidi = Math.min(84, 72 + Math.floor(level / 5) * 2);
-  
+
   return { tolerance, holdDuration, minMidi, maxMidi };
 };
 
@@ -43,13 +43,23 @@ export const SingMode = () => {
   const [bestScore, setBestScore] = useState(0);
   const [lives, setLives] = useState(3); // 生命值
   const [failTimer, setFailTimer] = useState<number | null>(null); // 失败倒计时
-  
+
   // 道具系统
   const [items, setItems] = useState({ skip: 3, hint: 3, retry: 3 });
   const [showHint, setShowHint] = useState(false); // 是否显示提示效果
-  
+
   const { startListening, stopListening, isListening, isStarting, pitch, error: microphoneError } = usePitchDetector();
-  const { playNote } = useAudioPlayer();
+  const { playNote, stopCurrentNote, isLoading: audioLoading, error: audioError, notice: audioNotice } = useAudioPlayer();
+  const [audioBlocked, setAudioBlocked] = useState(false);
+  const [isWarmup, setIsWarmup] = useState(false);
+  const warmupRef = useRef(false);
+  const playbackGeneration = useRef(0);
+  const [comfortRange, setComfortRange] = useState<{ min: number; max: number } | null>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('melody_comfort_range') || 'null');
+      return saved && Number.isFinite(saved.min) && Number.isFinite(saved.max) && saved.min >= 36 && saved.max <= 84 && saved.min <= saved.max ? saved : null;
+    } catch { return null; }
+  });
   const { schedule, clearAll: clearScheduledWork } = useManagedTimeouts();
   const { user, isGuest, updateGuestScore, guestData } = useUserStore();
 
@@ -106,7 +116,7 @@ export const SingMode = () => {
       }
       return;
     }
-    
+
     if (!user) {
       console.log('[SingMode] No user, skipping score save');
       return;
@@ -137,25 +147,37 @@ export const SingMode = () => {
   const nextLevel = (next: number, previousNote?: number) => {
     clearFailTimer();
     clearScheduledWork();
+    stopCurrentNote();
+    const generation = ++playbackGeneration.current;
+    setAudioBlocked(false);
     const config = getDifficultyConfig(next);
-    const note = previousNote ?? getRandomNote(config.minMidi, config.maxMidi);
+    const note = previousNote ?? getRandomNote(comfortRange?.min ?? config.minMidi, comfortRange?.max ?? config.maxMidi);
     currentRef.current.level = next;
     setLevel(next);
     setTargetMidi(note);
-    changePhase('playing');
+    changePhase('transition');
     progressRef.current = 0;
     lastTimeRef.current = 0;
     setProgress(0);
     setShowHint(false);
-    let remaining = FAIL_TIME_LIMIT;
-    setFailTimer(remaining);
-    failTimerRef.current = setInterval(() => {
-      remaining -= 1;
-      setFailTimer(remaining);
-      if (remaining <= 0) handleFailRef.current();
-    }, 1000);
-    schedule(() => { void playNote(getFrequency(note), 1.5, 'sine'); }, 500);
+    schedule(() => {
+      void (async () => {
+        const started = await playNote(getFrequency(note), 1.5, 'sine');
+        if (generation !== playbackGeneration.current || phaseRef.current !== 'transition') return;
+        if (started === false) { setAudioBlocked(true); return; }
+        changePhase('playing');
+        if (warmupRef.current) return;
+        let remaining = FAIL_TIME_LIMIT;
+        setFailTimer(remaining);
+        failTimerRef.current = setInterval(() => {
+          remaining -= 1;
+          setFailTimer(remaining);
+          if (remaining <= 0) handleFailRef.current();
+        }, 1000);
+      })();
+    }, 150);
   };
+
   nextLevelRef.current = nextLevel;
 
   const handleFail = () => {
@@ -179,10 +201,12 @@ export const SingMode = () => {
   };
   handleFailRef.current = handleFail;
 
-  const startGame = async () => {
+  const startGame = async (warmup = false) => {
     if (isStarting) return;
     const started = await startListening();
     if (!started) return;
+    warmupRef.current = warmup;
+    setIsWarmup(warmup);
     currentRef.current = { score: 0, level: 1, lives: 3 };
     setScore(0);
     setLives(3);
@@ -193,6 +217,8 @@ export const SingMode = () => {
   const restartGame = () => {
     clearFailTimer();
     clearScheduledWork();
+    playbackGeneration.current += 1;
+    stopCurrentNote();
     changePhase('intro');
   };
 
@@ -254,6 +280,7 @@ export const SingMode = () => {
     changePhase('success');
     clearFailTimer();
     clearScheduledWork();
+    if (warmupRef.current) { schedule(() => nextLevelRef.current(1), 1800); return; }
     const current = currentRef.current;
     const nextScore = current.score + 100 + current.level * 10;
     current.score = nextScore;
@@ -270,10 +297,12 @@ export const SingMode = () => {
   handleSuccessRef.current = handleSuccess;
 
   useEffect(() => () => {
+    playbackGeneration.current += 1;
     stopListening();
+    stopCurrentNote();
     if (failTimerRef.current) clearInterval(failTimerRef.current);
     clearScheduledWork();
-  }, [clearScheduledWork, stopListening]);
+  }, [clearScheduledWork, stopListening, stopCurrentNote]);
 
   return (
     <div className="min-h-screen bg-light-bg text-dark p-3 md:p-6 flex flex-col font-sans overflow-hidden">
@@ -282,10 +311,13 @@ export const SingMode = () => {
           {microphoneError}
         </div>
       )}
+      {(audioError || audioBlocked) && <div role="alert" className="mx-auto mb-3 w-full max-w-2xl rounded-2xl bg-rose-50 p-4 text-sm text-rose-800">{gameState === 'transition' ? '声音尚未播放，本轮不会扣生命。' : '重听播放遇到问题，请检查静音设置。'}<button className="ml-2 font-bold underline" onClick={() => nextLevelRef.current(level, targetMidi ?? undefined)}>重新播放</button></div>}
+      {audioNotice && <p className="mx-auto mb-3 max-w-2xl text-xs text-slate-600">{audioNotice}</p>}
+      {isWarmup && gameState !== 'intro' && <div className="mx-auto mb-3 flex w-full max-w-2xl items-center justify-between gap-3 rounded-2xl bg-[#e9f8f1] px-4 py-3 text-sm text-[#201e39]"><span>安心试音 · 不扣生命、不计成绩</span><button className="font-bold text-[#6845e6]" onClick={() => { warmupRef.current = false; setIsWarmup(false); setItems({ skip: 3, hint: 3, retry: 3 }); setScore(0); setLives(3); currentRef.current = { score: 0, lives: 3, level: 1 }; nextLevelRef.current(1); }}>开始正式挑战</button></div>}
       {/* Header */}
       <header className="flex justify-between items-center mb-2 md:mb-4 max-w-6xl mx-auto w-full z-10 relative gap-2">
         <Link to="/practice">
-          <Button variant="ghost" size="sm" onClick={() => { stopListening(); clearFailTimer(); }} className="shrink-0">
+          <Button aria-label="返回" variant="ghost" size="sm" onClick={() => { stopListening(); clearFailTimer(); }} className="shrink-0">
             <ArrowLeft className="w-4 h-4 md:w-5 md:h-5 mr-1 md:mr-2" />
             <span className="hidden sm:inline">返回</span>
           </Button>
@@ -295,9 +327,9 @@ export const SingMode = () => {
             {gameState !== 'intro' && gameState !== 'gameover' && (
               <Card className="!p-2 md:!p-3 !py-1 md:!py-2 flex items-center gap-1 bg-white">
                 {[...Array(3)].map((_, i) => (
-                  <Heart 
-                    key={i} 
-                    className={`w-4 h-4 md:w-5 md:h-5 ${i < lives ? 'text-red-500 fill-red-500' : 'text-slate-300'}`} 
+                  <Heart
+                    key={i}
+                    className={`w-4 h-4 md:w-5 md:h-5 ${i < lives ? 'text-red-500 fill-red-500' : 'text-slate-300'}`}
                   />
                 ))}
               </Card>
@@ -328,35 +360,39 @@ export const SingMode = () => {
       </header>
 
       <main className="flex-1 flex flex-col items-center justify-center max-w-6xl mx-auto w-full relative">
-        
+
         {/* Intro Screen */}
         <AnimatePresence>
             {gameState === 'intro' && (
-                <MotionDiv 
+                <MotionDiv
                     key="intro"
                     initial={{ opacity: 0, scale: 0.9 }}
                     animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 1.1, filter: "blur(10px)" }}
-                    className="absolute inset-0 flex items-center justify-center z-50 bg-light-bg/80 backdrop-blur-sm"
+                    exit={{ opacity: 0 }}
+                    className="relative w-full flex items-center justify-center rounded-[28px] bg-white py-7 text-[#201e39]"
                 >
                     <div className="text-center max-w-md px-4">
                         <div className="mb-6 md:mb-8 relative inline-block">
-                             <div className="w-24 h-24 md:w-32 md:h-32 rounded-full bg-primary flex items-center justify-center border-4 border-dark shadow-neo animate-bounce-slow">
-                                <Mic className="w-12 h-12 md:w-16 md:h-16 text-white" />
+                             <div className="w-16 h-16 md:w-20 md:h-20 rounded-2xl bg-[#ece7ff] flex items-center justify-center text-[#6845e6]">
+                                <Mic className="w-8 h-8 md:w-10 md:h-10 text-[#6845e6]" />
                              </div>
-                             <div className="absolute -bottom-2 -right-2 bg-accent text-white font-black text-base md:text-xl px-2 md:px-3 py-1 border-2 border-dark shadow-sm rotate-12">
-                                准备！
-                             </div>
+
                         </div>
-                        <h1 className="text-3xl md:text-5xl font-black mb-4 md:mb-6 text-dark">哼唱闯关</h1>
-                        <p className="text-base md:text-xl text-slate-600 mb-6 md:mb-8 font-bold">
+                        <h1 className="text-3xl md:text-4xl font-bold mb-4 text-[#201e39]">哼唱闯关</h1>
+                        <p className="text-sm md:text-base leading-7 text-slate-500 mb-5">
                             根据屏幕提示哼唱出正确的音高。<br/>
                             保持稳定，直到进度条填满！
                         </p>
-                        <Button size="lg" onClick={startGame} disabled={isStarting} className="text-lg md:text-2xl px-8 md:px-12 py-4 md:py-6 shadow-neo-lg hover:translate-x-1 hover:translate-y-1 hover:shadow-none transition-all">
+                        <Button size="lg" onClick={() => { void startGame(); }} disabled={isStarting} className="text-base px-8 py-3.5 !rounded-xl !border-0 !shadow-none">
                             {isStarting ? '正在请求麦克风…' : '开始挑战'}
                             {!isStarting && <Play className="w-6 h-6 md:w-8 md:h-8 ml-2 md:ml-3 fill-current" />}
                         </Button>
+                        <button disabled={isStarting} onClick={() => { void startGame(true); }} className="mt-4 block w-full rounded-xl border border-[#6845e6]/25 bg-white px-5 py-3 font-bold text-[#6845e6]">先试音，不扣生命</button>
+                        <div className="mt-4 rounded-2xl bg-[#201e39] p-4 text-left text-sm text-white">
+                          <p className="font-bold text-[#b6edda]">选一个唱起来舒服的音区</p>
+                          {comfortRange && <p className="mt-2 text-xs text-white/70">当前 {getNoteName(comfortRange.min).fullName}–{getNoteName(comfortRange.max).fullName} · 自由练习测得的范围可自动带入</p>}
+                          <div className="mt-3 flex gap-2">{[{name:'低音区',min:48,max:60},{name:'中音区',min:55,max:67},{name:'高音区',min:60,max:72}].map((range) => <button key={range.name} onClick={() => setComfortRange(range)} className={`flex-1 rounded-lg px-2 py-2 text-xs font-bold ${comfortRange?.min === range.min ? 'bg-[#b6edda] text-[#201e39]' : 'bg-white/10 text-white'}`}>{range.name}</button>)}</div>
+                        </div>
                         <p className="mt-4 text-sm text-slate-500">
                           ❤️ 3条命 · 难度递进 · 挑战你的极限
                         </p>
@@ -364,7 +400,7 @@ export const SingMode = () => {
                 </MotionDiv>
             )}
             {gameState === 'gameover' && (
-                <MotionDiv 
+                <MotionDiv
                     key="gameover"
                     initial={{ opacity: 0, scale: 0.9 }}
                     animate={{ opacity: 1, scale: 1 }}
@@ -408,13 +444,13 @@ export const SingMode = () => {
         </AnimatePresence>
 
         {/* Game UI */}
-        <div className="w-full flex-1 flex flex-col gap-3 md:gap-6 relative">
+        {gameState !== 'intro' && <div className="w-full flex-1 flex flex-col gap-3 md:gap-6 relative">
             {/* Top Bar: Target & Progress */}
             <div className="flex flex-col sm:flex-row gap-3 md:gap-6 items-stretch">
                  {/* Target Card */}
                  <div className="w-full sm:w-1/3 relative">
-                    <Card 
-                        variant="primary" 
+                    <Card
+                        variant="primary"
                         className="h-full min-h-[100px] md:min-h-[180px] flex flex-col items-center justify-center !p-3 md:!p-4 border-4 border-dark shadow-neo overflow-hidden"
                     >
                          <p className="font-bold text-white/80 uppercase tracking-widest text-xs md:text-sm mb-1 md:mb-2">目标音高</p>
@@ -422,11 +458,11 @@ export const SingMode = () => {
                              {targetMidi ? getNoteName(targetMidi).note : '??'}
                              <span className="text-2xl md:text-3xl opacity-60 ml-1">{targetMidi ? getNoteName(targetMidi).octave : ''}</span>
                          </div>
-                         <Button 
-                            variant="ghost" 
-                            size="sm" 
+                         <Button
+                            variant="ghost"
+                            size="sm"
                             className="mt-1 md:mt-2 text-white/80 hover:bg-white/20 text-xs md:text-sm"
-                            onClick={() => targetMidi && playNote(getFrequency(targetMidi), 1.5, 'sine')}
+                            onClick={() => { if (targetMidi !== null) { if (phaseRef.current === 'transition') nextLevelRef.current(level, targetMidi); else void playNote(getFrequency(targetMidi), 1.5, 'sine'); } }}
                          >
                              <Volume2 className="w-3 h-3 md:w-4 md:h-4 mr-1" /> 重听
                          </Button>
@@ -442,7 +478,7 @@ export const SingMode = () => {
                                 <span>{Math.round(progress)}%</span>
                             </div>
                             <div className="h-6 md:h-8 w-full bg-slate-200 rounded-full border-3 border-dark overflow-hidden relative">
-                                <MotionDiv 
+                                <MotionDiv
                                     className="h-full bg-secondary"
                                     initial={{ width: 0 }}
                                     animate={{ width: `${progress}%` }}
@@ -452,14 +488,14 @@ export const SingMode = () => {
                                 <div className="absolute inset-0 opacity-20 bg-[linear-gradient(45deg,rgba(255,255,255,.15) 25%,transparent 25%,transparent 50%,rgba(255,255,255,.15) 50%,rgba(255,255,255,.15) 75%,transparent 75%,transparent)] bg-[size:1rem_1rem]" />
                             </div>
                             <p className="mt-2 md:mt-4 text-center font-bold text-slate-400 text-sm md:text-base">
-                                {progress > 10 ? (progress > 50 ? (progress > 80 ? "坚持住！即将成功！" : "很好！保持稳定！") : "正在匹配...") : "请调整音高..."}
+                                {gameState === 'transition' ? (audioLoading ? '正在准备示范音，计时尚未开始…' : '听完示范音再开始') : !pitch ? '还没听见声音，靠近麦克风轻轻哼唱' : pitch.clarity < 0.8 ? '让声音稳定一些，保持一个音' : targetMidi !== null && Math.abs(pitch.midi + pitch.cents / 100 - targetMidi) < TOLERANCE ? `已经对准，保持 ${(HOLD_DURATION_MS / 1000).toFixed(1)} 秒` : targetMidi !== null && pitch.midi + pitch.cents / 100 > targetMidi ? '你唱得偏高，轻轻往下降一点' : '你唱得偏低，轻轻往上升一点'}
                             </p>
                         </div>
-                        
+
                         {/* Success Overlay */}
                         <AnimatePresence>
                             {gameState === 'success' && (
-                                <MotionDiv 
+                                <MotionDiv
                                     key="success"
                                     initial={{ opacity: 0, y: 50 }}
                                     animate={{ opacity: 1, y: 0 }}
@@ -468,13 +504,13 @@ export const SingMode = () => {
                                 >
                                     <div className="text-white text-center">
                                         <Check className="w-12 h-12 md:w-16 md:h-16 mx-auto mb-2" />
-                                        <h2 className="text-2xl md:text-4xl font-black">完美通过!</h2>
-                                        <p className="text-lg opacity-80">+{100 + level * 10} 分</p>
+                                        <h2 className="text-2xl md:text-4xl font-black">{isWarmup ? '找到感觉了！' : '完美通过!'}</h2>
+                                        <p className="text-lg opacity-80">{isWarmup ? '继续试音，或开始正式挑战' : `+${100 + level * 10} 分`}</p>
                                     </div>
                                 </MotionDiv>
                             )}
                             {gameState === 'failed' && (
-                                <MotionDiv 
+                                <MotionDiv
                                     key="failed"
                                     initial={{ opacity: 0, scale: 0.8 }}
                                     animate={{ opacity: 1, scale: 1 }}
@@ -492,7 +528,7 @@ export const SingMode = () => {
                      </Card>
                  </div>
             </div>
-            
+
             {/* 道具栏 */}
             {gameState === 'playing' && (
               <div className="flex justify-center gap-2 md:gap-4">
@@ -501,8 +537,8 @@ export const SingMode = () => {
                   onClick={useSkip}
                   disabled={items.skip <= 0}
                   className={`flex flex-col items-center px-3 py-2 md:px-4 md:py-3 rounded-xl border-3 border-dark transition-all ${
-                    items.skip > 0 
-                      ? 'bg-blue-500 text-white hover:bg-blue-600 shadow-neo hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none' 
+                    items.skip > 0
+                      ? 'bg-blue-500 text-white hover:bg-blue-600 shadow-neo hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none'
                       : 'bg-slate-200 text-slate-400 cursor-not-allowed'
                   }`}
                 >
@@ -510,14 +546,14 @@ export const SingMode = () => {
                   <span className="text-xs font-bold mt-1">跳过</span>
                   <span className="text-xs opacity-70">×{items.skip}</span>
                 </button>
-                
+
                 {/* 提示道具 */}
                 <button
                   onClick={useHint}
                   disabled={items.hint <= 0}
                   className={`flex flex-col items-center px-3 py-2 md:px-4 md:py-3 rounded-xl border-3 border-dark transition-all ${
-                    items.hint > 0 
-                      ? 'bg-yellow-500 text-dark hover:bg-yellow-400 shadow-neo hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none' 
+                    items.hint > 0
+                      ? 'bg-yellow-500 text-dark hover:bg-yellow-400 shadow-neo hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none'
                       : 'bg-slate-200 text-slate-400 cursor-not-allowed'
                   } ${showHint ? 'animate-pulse ring-4 ring-yellow-300' : ''}`}
                 >
@@ -525,14 +561,14 @@ export const SingMode = () => {
                   <span className="text-xs font-bold mt-1">提示</span>
                   <span className="text-xs opacity-70">×{items.hint}</span>
                 </button>
-                
+
                 {/* 重置道具 */}
                 <button
                   onClick={useRetry}
                   disabled={items.retry <= 0}
                   className={`flex flex-col items-center px-3 py-2 md:px-4 md:py-3 rounded-xl border-3 border-dark transition-all ${
-                    items.retry > 0 
-                      ? 'bg-purple-500 text-white hover:bg-purple-600 shadow-neo hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none' 
+                    items.retry > 0
+                      ? 'bg-purple-500 text-white hover:bg-purple-600 shadow-neo hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none'
                       : 'bg-slate-200 text-slate-400 cursor-not-allowed'
                   }`}
                 >
@@ -545,21 +581,21 @@ export const SingMode = () => {
 
             {/* Visualizer */}
             <div className="flex-1 w-full border-4 border-dark shadow-neo rounded-3xl overflow-hidden bg-dark relative min-h-[200px] md:min-h-[300px]">
-                <PitchVisualizer 
-                    pitch={pitch} 
-                    isListening={isListening} 
+                <PitchVisualizer
+                    pitch={pitch}
+                    isListening={isListening}
                     targetMidi={targetMidi}
                 />
-                
+
                 {/* Aiming Guides */}
-                <div className="absolute left-2 md:left-4 top-1/2 -translate-y-1/2 text-white/30 font-bold text-xs pointer-events-none">
+                <div className="absolute right-2 md:right-4 bottom-3 text-white/30 font-bold text-xs pointer-events-none">
                     低
                 </div>
-                <div className="absolute right-2 md:right-4 top-1/2 -translate-y-1/2 text-white/30 font-bold text-xs pointer-events-none text-right">
+                <div className="absolute right-2 md:right-4 top-3 text-white/30 font-bold text-xs pointer-events-none text-right">
                     高
                 </div>
             </div>
-        </div>
+        </div>}
 
       </main>
     </div>

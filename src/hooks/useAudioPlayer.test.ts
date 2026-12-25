@@ -1,52 +1,103 @@
-import { cleanup, renderHook } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
-import { useAudioPlayer } from './useAudioPlayer';
+import { act, cleanup, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AUDIO_SAMPLE_TIMEOUT_MS, useAudioPlayer } from './useAudioPlayer';
 
+const started = vi.fn();
+const disconnected = vi.fn();
+let rejectStart = false;
+class FakeAudioContext {
+  static instances: FakeAudioContext[] = [];
+  state = 'running';
+  currentTime = 0;
+  constructor() { FakeAudioContext.instances.push(this); }
+  createBuffer() { return { length: 1 }; }
+  decodeAudioData() { return Promise.resolve({ length: 2 }); }
+  createBufferSource() {
+    return { buffer: { length: 0 }, connect: vi.fn(), disconnect: disconnected, stop: vi.fn(),
+      start() { if (rejectStart) throw new Error('fixture'); if (this.buffer.length > 1) started('sample'); } };
+  }
+  createOscillator() {
+    return { type: 'sine', frequency: { setValueAtTime: vi.fn() }, connect: vi.fn(), disconnect: disconnected,
+      stop: vi.fn(), start() { if (rejectStart) throw new Error('fixture'); started('fallback'); } };
+  }
+  createGain() {
+    return { gain: { setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() }, connect: vi.fn(), disconnect: vi.fn() };
+  }
+}
+const response = () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(0) });
+beforeEach(() => {
+  vi.useFakeTimers();
+  started.mockClear(); disconnected.mockClear(); rejectStart = false;
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response()));
+});
 afterEach(() => {
   cleanup();
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
+  FakeAudioContext.instances.forEach((ctx) => { ctx.state = 'closed'; });
+  vi.useRealTimers(); vi.unstubAllGlobals();
 });
 
-it('retains simultaneous voices and cancels delayed samples after stop or unmount', async () => {
-  vi.useFakeTimers();
-  const started = vi.fn();
-  const disconnected = vi.fn();
-  // No sound output or network access. The one-frame activation buffer is ignored.
-  class FakeAudioContext {
-    state = 'running';
-    currentTime = 0;
-    createBuffer() { return { length: 1 }; }
-    decodeAudioData() { return Promise.resolve({ length: 2 }); }
-    createBufferSource() {
-      return {
-        buffer: { length: 0 },
-        connect: vi.fn(), disconnect: disconnected, stop: vi.fn(),
-        start() { if (this.buffer.length > 1) started(); },
-      };
-    }
-    createGain() {
-      return {
-        gain: { setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
-        connect: vi.fn(), disconnect: vi.fn(),
-      };
-    }
-  }
-  vi.stubGlobal('AudioContext', FakeAudioContext);
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, arrayBuffer: async () => new ArrayBuffer(0) }));
-  const { result, unmount } = renderHook(() => useAudioPlayer());
-  const { playNote, stopCurrentNote } = result.current;
-  const interrupted = playNote(440);
-  stopCurrentNote();
-  await interrupted;
-  expect(started).not.toHaveBeenCalled();
-  await Promise.all([playNote(440), playNote(660, 1, undefined, undefined, true)]);
-  expect(started).toHaveBeenCalledTimes(2);
-  stopCurrentNote();
-  await vi.advanceTimersByTimeAsync(70);
-  expect(disconnected).toHaveBeenCalledTimes(2);
-  const pending = playNote(220);
-  unmount();
-  await pending;
-  expect(started).toHaveBeenCalledTimes(2);
+describe('bounded, cancellable note playback', () => {
+  it('retains simultaneous chord voices and suppresses superseded and unmounted requests', async () => {
+    const { result, unmount } = renderHook(() => useAudioPlayer());
+    let interrupted!: Promise<boolean>;
+    await act(async () => { interrupted = result.current.playNote(440); result.current.stopCurrentNote(); expect(await interrupted).toBe(false); });
+    expect(started).not.toHaveBeenCalled();
+    await act(async () => { expect(await Promise.all([result.current.playNote(440), result.current.playNote(660, 1, undefined, undefined, true)])).toEqual([true, true]); });
+    expect(started).toHaveBeenCalledTimes(2);
+    act(() => result.current.stopCurrentNote());
+    expect(disconnected).toHaveBeenCalledTimes(2);
+    let pending!: Promise<boolean>;
+    act(() => { pending = result.current.playNote(220); });
+    unmount();
+    expect(await pending).toBe(false);
+    expect(started).toHaveBeenCalledTimes(2);
+  });
+
+  it('falls back within the short deadline and caches the unavailable sample', async () => {
+    vi.mocked(fetch).mockReturnValue(new Promise(() => {}));
+    const { result } = renderHook(() => useAudioPlayer());
+    let played!: Promise<boolean>;
+    act(() => { played = result.current.playNote(261.6256); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(AUDIO_SAMPLE_TIMEOUT_MS - 1); });
+    expect(started).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); expect(await played).toBe(true); });
+    expect(started).toHaveBeenCalledWith('fallback');
+    expect(result.current.notice).toContain('基础音');
+    await act(async () => { expect(await result.current.playNote(261.6256)).toBe(true); });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it('shares a pending request across players without cancelling the remaining listener', async () => {
+    let resolve!: (response: any) => void;
+    vi.mocked(fetch).mockReturnValue(new Promise((done) => { resolve = done; }));
+    const first = renderHook(() => useAudioPlayer());
+    const second = renderHook(() => useAudioPlayer());
+    let a!: Promise<boolean>; let b!: Promise<boolean>;
+    act(() => { a = first.result.current.playNote(293.6648); b = second.result.current.playNote(293.6648); });
+    expect(fetch).toHaveBeenCalledOnce();
+    act(() => first.result.current.stopCurrentNote());
+    await act(async () => { resolve(response()); expect(await a).toBe(false); expect(await b).toBe(true); });
+    expect(started).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not report playback when the context suspends during sample loading', async () => {
+    let resolve!: (response: any) => void;
+    vi.mocked(fetch).mockReturnValue(new Promise((done) => { resolve = done; }));
+    const { result } = renderHook(() => useAudioPlayer());
+    let playback!: Promise<boolean>;
+    act(() => { playback = result.current.playNote(349.2282); });
+    FakeAudioContext.instances[FakeAudioContext.instances.length - 1].state = 'suspended';
+    await act(async () => { resolve(response()); expect(await playback).toBe(false); });
+    expect(started).not.toHaveBeenCalled();
+    expect(result.current.error).toContain('重新播放');
+  });
+
+  it('returns false and an actionable error if no source can start', async () => {
+    rejectStart = true;
+    const { result } = renderHook(() => useAudioPlayer());
+    await act(async () => { expect(await result.current.playNote(329.6276)).toBe(false); });
+    expect(result.current.error).toContain('重新播放');
+    expect(result.current.isLoading).toBe(false);
+  });
 });

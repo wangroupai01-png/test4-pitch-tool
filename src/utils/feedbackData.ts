@@ -129,7 +129,7 @@ export function getNoteComparisonTip(userMidi: number, correctMidi: number): str
   
   if (diff === 0) return '';
   
-  const direction = diff > 0 ? '低' : '高';
+  const direction = diff > 0 ? '高' : '低';
   const absDiff = Math.abs(diff);
   
   if (absDiff === 1) {

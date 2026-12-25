@@ -8,24 +8,24 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'prompt',
-      includeAssets: ['vite.svg'],
+      includeAssets: ['mark.svg'],
       manifest: {
-        name: 'Melody Challenger - 音高大师',
-        short_name: '音高大师',
+        name: 'Melody Challenger · 每日练耳',
+        short_name: '每日练耳',
         description: '游戏化音乐耳朵训练平台',
-        theme_color: '#7F5AF0',
+        theme_color: '#603feb',
         background_color: '#FFFFFE',
         display: 'standalone',
         orientation: 'portrait',
         start_url: '/',
         icons: [
           {
-            src: 'vite.svg',
+            src: 'mark.svg',
             sizes: '192x192',
             type: 'image/svg+xml'
           },
           {
-            src: 'vite.svg',
+            src: 'mark.svg',
             sizes: '512x512',
             type: 'image/svg+xml'
           }

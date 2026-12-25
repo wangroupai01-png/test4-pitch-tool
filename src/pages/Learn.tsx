@@ -1,661 +1,482 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { motion } from 'framer-motion';
-import { BookOpen, Lock, CheckCircle, ChevronRight, Sparkles, RefreshCw, Brain, AlertCircle, CalendarDays, Clock3, Flame } from 'lucide-react';
-import { Card } from '../components/ui/Card';
-import { supabase } from '../lib/supabase';
-import { useUserStore } from '../store/useUserStore';
-import { getTodayReviewCount } from '../utils/reviewService';
+import { useState, useEffect, useRef } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  ArrowRight,
+  AudioLines,
+  BookOpen,
+  BookOpenCheck,
+  Check,
+  CheckCircle2,
+  ChevronRight,
+  Clock3,
+  Ear,
+  Flame,
+  Headphones,
+  Layers,
+  Library,
+  ListMusic,
+  LockKeyhole,
+  Mic2,
+  Music2,
+  NotebookTabs,
+  Piano,
+  Play,
+  RotateCcw,
+  SlidersHorizontal,
+  Sparkles,
+  Timer,
+  Trophy,
+  X,
+} from 'lucide-react';
 import { useChallengeProgress } from '../features/challenge30/useChallengeProgress';
 import { getCompletedCount, getUnlockedDay } from '../features/challenge30/progress';
 import { CHALLENGE_DAYS } from '../features/challenge30/content';
+import { canStudy, planDay } from '../features/training/plan';
+import { useCurriculum } from '../features/training/useCurriculum';
+import { useAudioPlayer } from '../hooks/useAudioPlayer';
+import { getFrequency, getMidiNoteName } from '../utils/musicTheory';
+import { localDateKey } from '../utils/localDate';
 
-interface Skill {
-  id: string;
-  name: string;
-  description: string;
-  category: string;
-  icon: string;
-  sort_order: number;
-  prerequisite_skill_id: string | null;
-  xp_reward: number;
-}
-
-interface SkillProgress {
-  skill_id: string;
-  status: 'locked' | 'unlocked' | 'in_progress' | 'completed';
-}
-
-// 缓存数据结构
-interface CacheData {
-  skills: Skill[];
-  lessonCounts: Map<string, { total: number; completed: number }>;
-  skillProgress: Map<string, SkillProgress>;
-  timestamp: number;
-  userId: string | null;
-}
-
-// 全局缓存（组件外部，页面切换时保留）
-let globalCache: CacheData | null = null;
-const CACHE_DURATION = 5 * 60 * 1000; // 5分钟缓存（减少网络请求）
-
-const FALLBACK_SKILLS: Skill[] = [
-  {
-    id: 'fallback-listen',
-    name: '听音辨位',
-    description: '从单音识别开始训练你的音乐耳朵',
-    category: 'basic',
-    icon: '🎧',
-    sort_order: 1,
-    prerequisite_skill_id: null,
-    xp_reward: 0,
-  },
-  {
-    id: 'fallback-sing',
-    name: '音准练习',
-    description: '使用麦克风获得实时音准反馈',
-    category: 'basic',
-    icon: '🎤',
-    sort_order: 2,
-    prerequisite_skill_id: null,
-    xp_reward: 0,
-  },
+const categories = [
+  ['basic', '基础'],
+  ['intermediate', '进阶'],
+  ['advanced', '专业'],
+] as const;
+const icons = [
+  Piano,
+  Music2,
+  Mic2,
+  AudioLines,
+  Timer,
+  Headphones,
+  Ear,
+  Layers,
+  Library,
+  ListMusic,
+  BookOpen,
+  Mic2,
 ];
+const week = ['一', '二', '三', '四', '五', '六', '日'];
+const keys = [60, 62, 64, 65, 67, 69, 71, 72];
+const sharps = [
+  [1, 61],
+  [2, 63],
+  [4, 66],
+  [5, 68],
+  [6, 70],
+];
+const labels = ['Do', 'Re', 'Mi', 'Fa', 'Sol', 'La', 'Si', 'Do'];
 
-// 从 localStorage 加载持久化缓存
-const loadPersistentCache = (): CacheData | null => {
-  try {
-    const cached = localStorage.getItem('learn_cache');
-    if (cached) {
-      const data = JSON.parse(cached);
-      // 重建 Map 对象
-      data.lessonCounts = new Map(data.lessonCounts);
-      data.skillProgress = new Map(data.skillProgress);
-      return data;
-    }
-  } catch (e) {
-    console.warn('[Learn] Failed to load cache:', e);
+function Keyboard() {
+  const { playNote, error, notice, isLoading } = useAudioPlayer();
+  const [note, setNote] = useState<number>();
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  function hit(midi: number) {
+    setNote(midi);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setNote(undefined), 1050);
+    void playNote(getFrequency(midi), 0.9);
   }
-  return null;
-};
-
-// 保存到 localStorage
-const savePersistentCache = (cache: CacheData) => {
-  try {
-    const data = {
-      ...cache,
-      lessonCounts: Array.from(cache.lessonCounts.entries()),
-      skillProgress: Array.from(cache.skillProgress.entries()),
-    };
-    localStorage.setItem('learn_cache', JSON.stringify(data));
-  } catch (e) {
-    console.warn('[Learn] Failed to save cache:', e);
-  }
-};
-
-// 初始化时尝试从 localStorage 加载
-if (!globalCache) {
-  globalCache = loadPersistentCache();
+  return (
+    <div className="hero-instrument">
+      <div className="instrument-plane">
+        <div className="keyboard-face">
+          <div className="instrument-controls" aria-hidden="true">
+            <span className="key-dots">
+              <i />
+              <i />
+              <i />
+            </span>
+            <span className="key-display">{note ? getMidiNoteName(note) : <AudioLines size={21} />}</span>
+            <span className="key-dial" />
+            <span className="key-dial" />
+          </div>
+          <div className="keybed" role="group" aria-label="试听键盘">
+            {keys.map((key, i) => (
+              <button
+                key={key}
+                aria-label={'试听 ' + getMidiNoteName(key)}
+                className={'white-note ' + (note === key ? 'struck' : '')}
+                onClick={() => hit(key)}
+              >
+                {labels[i]}
+              </button>
+            ))}
+            {sharps.map(([pos, key]) => (
+              <button
+                key={key}
+                style={{ left: pos * 12.5 + '%' }}
+                aria-label={'试听 ' + getMidiNoteName(key)}
+                className={'black-note ' + (note === key ? 'struck' : '')}
+                onClick={() => hit(key)}
+              />
+            ))}
+          </div>
+        </div>
+      </div>
+      <span className="keyboard-guide" aria-live="polite">
+        {error
+          ? '播放失败，请重试'
+          : isLoading
+            ? '正在加载音色…'
+            : notice
+              ? '正在使用基础音色'
+              : note
+                ? '正在试听 ' + getMidiNoteName(note)
+                : '点琴键，听一听'}
+      </span>
+    </div>
+  );
 }
 
-// 清除缓存的函数（供其他组件调用）
-export const clearLearnCache = () => {
-  globalCache = null;
-};
-
-const MotionDiv = motion.div as any;
-const MotionButton = motion.button as any;
+function GoalDialog({
+  minutes,
+  save,
+  close,
+}: {
+  minutes: number;
+  save: (minutes: number) => Promise<void>;
+  close: () => void;
+}) {
+  const panel = useRef<HTMLDialogElement>(null);
+  const [draft, choose] = useState(minutes);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const el = panel.current;
+    el?.showModal();
+    return () => el?.close();
+  }, []);
+  return (
+    <dialog className="goal-modal" ref={panel} onCancel={close} aria-labelledby="select-goal">
+      <button className="goal-close" aria-label="关闭" onClick={close}>
+        <X size={19} />
+      </button>
+      <h2 id="select-goal">每天想练多久？</h2>
+      <p>按每项约 5 分钟安排，做完可以继续。</p>
+      <div className="goal-options">
+        {[5, 10, 15].map((value) => (
+          <button key={value} onClick={() => choose(value)} aria-pressed={draft === value}>
+            {value} 分钟<small>{value / 5} 项训练</small>
+          </button>
+        ))}
+      </div>
+      {failed && <p role="alert">设置没保存成功，请检查网络或浏览器存储后重试。</p>}
+      <button
+        className="solid-action"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          try {
+            await save(draft);
+            close();
+          } catch {
+            setFailed(true);
+            setBusy(false);
+          }
+        }}
+      >
+        {busy ? '保存中…' : '应用到今日计划'}
+      </button>
+      <Link className="retake" to="/onboarding">
+        重新测评起点 <ArrowRight size={15} />
+      </Link>
+    </dialog>
+  );
+}
 
 export const Learn = () => {
-  const navigate = useNavigate();
-  const [skills, setSkills] = useState<Skill[]>([]);
-  const [skillProgress, setSkillProgress] = useState<Map<string, SkillProgress>>(new Map());
-  const [lessonCounts, setLessonCounts] = useState<Map<string, { total: number; completed: number }>>(new Map());
-  const [loading, setLoading] = useState(true);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [loadError, setLoadError] = useState(false);
-  const [usingFallback, setUsingFallback] = useState(false);
-  const [reviewCount, setReviewCount] = useState(0);
-  const { user } = useUserStore();
-  const { progress: challengeProgress } = useChallengeProgress();
-  const challengeDay = getUnlockedDay(challengeProgress);
-  const challengeCompleted = getCompletedCount(challengeProgress);
-  const todayChallenge = CHALLENGE_DAYS[challengeDay - 1];
-  const initialLoadDone = useRef(false);
-
-  const requestId = useRef(0);
+  const {
+    catalog,
+    records,
+    user,
+    scores,
+    localOnly,
+    unlocked,
+    due,
+    today,
+    goal,
+    updateGoal,
+    offline,
+    syncError,
+    refresh,
+    refreshing,
+  } = useCurriculum();
+  const { progress } = useChallengeProgress();
+  // Warm the next view after first paint, without blocking the study plan.
   useEffect(() => {
-    let stale = false;
-    setReviewCount(0);
-    if (user) void getTodayReviewCount(user.id).then(count => {
-      if (!stale) setReviewCount(count);
-    });
-    return () => { stale = true; };
-  }, [user]);
-
-  // 检查缓存是否有效
-  const isCacheValid = useCallback(() => {
-    if (!globalCache) return false;
-    const now = Date.now();
-    const isExpired = now - globalCache.timestamp > CACHE_DURATION;
-    const userChanged = globalCache.userId !== (user?.id || null);
-    return !isExpired && !userChanged;
-  }, [user]);
-
-  // 从缓存加载数据
-  const loadFromCache = useCallback(() => {
-    if (globalCache) {
-      setSkills(globalCache.skills);
-      setLessonCounts(new Map(globalCache.lessonCounts));
-      setSkillProgress(new Map(globalCache.skillProgress));
-      return true;
-    }
-    return false;
+    if ('connection' in navigator && (navigator.connection as { saveData?: boolean })?.saveData) return;
+    const warm = window.setTimeout(() => {
+      void import('./LessonPage').catch(() => {});
+    }, 500);
+    return () => window.clearTimeout(warm);
   }, []);
-
-  // 保存到缓存
-  const saveToCache = useCallback((
-    skillsData: Skill[],
-    counts: Map<string, { total: number; completed: number }>,
-    progress: Map<string, SkillProgress>
-  ) => {
-    globalCache = {
-      skills: skillsData,
-      lessonCounts: new Map(counts),
-      skillProgress: new Map(progress),
-      timestamp: Date.now(),
-      userId: user?.id || null,
-    };
-    // 同时保存到 localStorage
-    savePersistentCache(globalCache);
-  }, [user]);
-
-  const loadSkillTree = useCallback(async (forceRefresh = false) => {
-    const request = ++requestId.current;
-    setLoadError(false);
-    // 优先使用缓存（即使过期），先显示内容
-    const hasCacheData = globalCache?.userId === (user?.id ?? null) && globalCache.skills.length > 0;
-    
-    if (hasCacheData && !initialLoadDone.current) {
-      loadFromCache();
-      setLoading(false);
-      initialLoadDone.current = true;
-      
-      // 如果缓存有效，不需要后台刷新
-      if (isCacheValid() && !forceRefresh) {
-        return;
-      }
-      // 否则在后台静默刷新
-    }
-
-    if (!hasCacheData && !forceRefresh) {
-      setLoading(true);
-      setLoadError(false);
-    }
-    
-    // 创建超时 Promise（15秒）
-    let timeout: ReturnType<typeof setTimeout>;
-    const timeoutPromise = new Promise((_, reject) => {
-      timeout = setTimeout(() => reject(new Error('Request timeout')), 15000);
-    });
-    
-    try {
-      // 加载所有技能（带超时）
-      const skillsPromise = supabase
-        .from('skills')
-        .select('*')
-        .order('sort_order');
-      
-      const { data: skillsData, error: skillsError } = await Promise.race([
-        skillsPromise,
-        timeoutPromise
-      ]) as any;
-
-      if (request !== requestId.current) return;
-      if (skillsError) throw skillsError;
-
-      // 加载课程数量（带超时）
-      const lessonsPromise = supabase
-        .from('lessons')
-        .select('id, skill_id');
-      
-      const { data: lessonsData, error: lessonsError } = await Promise.race([
-        lessonsPromise,
-        timeoutPromise
-      ]) as any;
-
-      if (request !== requestId.current) return;
-      if (lessonsError) throw lessonsError;
-      const counts = new Map<string, { total: number; completed: number }>();
-      lessonsData?.forEach((lesson: any) => {
-        const current = counts.get(lesson.skill_id) || { total: 0, completed: 0 };
-        current.total++;
-        counts.set(lesson.skill_id, current);
-      });
-
-      const progressMap = new Map<string, SkillProgress>();
-
-      // 如果用户登录，加载进度
-      if (user) {
-        try {
-          const [progressResult, lessonProgressResult] = await Promise.race([
-            Promise.all([
-              supabase.from('user_skill_progress').select('*').eq('user_id', user.id),
-              supabase.from('user_lesson_progress').select('lesson_id, status').eq('user_id', user.id).eq('status', 'completed')
-            ]),
-            timeoutPromise
-          ]) as any;
-
-          if (progressResult.error || lessonProgressResult.error) throw progressResult.error || lessonProgressResult.error;
-          progressResult.data?.forEach((p: any) => {
-            progressMap.set(p.skill_id, p);
-          });
-
-          // 统计每个技能完成的课程数
-          if (lessonProgressResult.data && lessonsData) {
-            const lessonToSkill = new Map<string, string>();
-            lessonsData.forEach((l: any) => lessonToSkill.set(l.id, l.skill_id));
-            
-            lessonProgressResult.data.forEach((lp: any) => {
-              const skillId = lessonToSkill.get(lp.lesson_id);
-              if (skillId) {
-                const current = counts.get(skillId);
-                if (current) {
-                  current.completed++;
-                }
-              }
-            });
-          }
-        } catch (error) {
-          if (hasCacheData) throw error;
-          if (request !== requestId.current) return;
-          setSkills(skillsData || []);
-          setLessonCounts(counts);
-          setSkillProgress(new Map());
-          setUsingFallback(false);
-          setLoadError(true);
-          return;
-        }
-      } else {
-        // 访客模式：第一个技能解锁
-        if (skillsData && skillsData.length > 0) {
-          progressMap.set(skillsData[0].id, { skill_id: skillsData[0].id, status: 'unlocked' });
-        }
-      }
-
-      if (request !== requestId.current) return;
-      setSkills(skillsData || []);
-      setUsingFallback(false);
-      setLessonCounts(new Map(counts));
-      setSkillProgress(progressMap);
-
-      // 保存到缓存
-      saveToCache(skillsData || [], counts, progressMap);
-      initialLoadDone.current = true;
-    } catch (err) {
-      if (request !== requestId.current) return;
-      console.warn('[Learn] Unable to refresh lessons:', err);
-      setLoadError(true);
-      if (!hasCacheData) {
-        setSkills(FALLBACK_SKILLS);
-        setUsingFallback(true);
-        setLessonCounts(new Map());
-        setSkillProgress(new Map());
-      }
-    } finally {
-      clearTimeout(timeout);
-      if (request === requestId.current) {
-        setLoading(false);
-        setIsRefreshing(false);
-      }
-    }
-  }, [user, loadFromCache, isCacheValid, saveToCache]);
-
-  const invalidateRequest = useCallback(() => { requestId.current++; }, []);
-  useEffect(() => {
-    initialLoadDone.current = false;
-    void loadSkillTree();
-    return invalidateRequest;
-  }, [loadSkillTree, invalidateRequest]);
-
-  // 手动刷新
-  const handleRefresh = () => {
-    setIsRefreshing(true);
-    loadSkillTree(true);
-  };
-
-  const getSkillStatus = (skill: Skill): 'locked' | 'unlocked' | 'in_progress' | 'completed' => {
-    const progress = skillProgress.get(skill.id);
-    if (progress) return progress.status;
-    
-    // 检查前置技能
-    if (!skill.prerequisite_skill_id) {
-      return 'unlocked'; // 没有前置，默认解锁
-    }
-    
-    // 检查前置技能状态
-    const prereqProgress = skillProgress.get(skill.prerequisite_skill_id);
-    if (prereqProgress?.status === 'completed') {
-      return 'unlocked';
-    }
-    
-    // 额外检查：前置技能的课程是否全部完成
-    const prereqCounts = lessonCounts.get(skill.prerequisite_skill_id);
-    if (prereqCounts && prereqCounts.total > 0 && prereqCounts.completed >= prereqCounts.total) {
-      return 'unlocked'; // 前置技能课程全部完成
-    }
-    
-    return 'locked';
-  };
-
-  const getCategoryLabel = (category: string) => {
-    switch (category) {
-      case 'basic': return '基础篇';
-      case 'intermediate': return '进阶篇';
-      case 'advanced': return '专业篇';
-      default: return category;
-    }
-  };
-
-  const getCategoryColor = (category: string) => {
-    switch (category) {
-      case 'basic': return 'bg-secondary';
-      case 'intermediate': return 'bg-primary';
-      case 'advanced': return 'bg-accent';
-      default: return 'bg-slate-500';
-    }
-  };
-
-  // 按类别分组
-  const groupedSkills = skills.reduce((acc, skill) => {
-    if (!acc[skill.category]) {
-      acc[skill.category] = [];
-    }
-    acc[skill.category].push(skill);
-    return acc;
-  }, {} as Record<string, Skill[]>);
-
-  const categoryOrder = ['basic', 'intermediate', 'advanced'];
-
-  if (loading) {
-    return (
-      <div className="p-4 md:p-6 max-w-2xl mx-auto">
-        {/* 骨架屏 - 头部 */}
-        <div className="bg-white border-3 border-dark rounded-2xl shadow-neo p-6 mb-8 animate-pulse">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-slate-200 rounded-xl" />
-            <div className="h-8 bg-slate-200 rounded-lg w-32" />
-          </div>
-          <div className="h-4 bg-slate-200 rounded w-48 mt-3" />
-        </div>
-        
-        {/* 骨架屏 - 技能卡片 */}
-        <div className="space-y-4">
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="bg-white border-3 border-dark rounded-2xl p-5 animate-pulse">
-              <div className="flex items-center gap-4">
-                <div className="w-16 h-16 bg-slate-200 rounded-2xl" />
-                <div className="flex-1">
-                  <div className="h-5 bg-slate-200 rounded w-24 mb-2" />
-                  <div className="h-4 bg-slate-200 rounded w-40" />
-                  <div className="h-3 bg-slate-200 rounded-full w-full mt-3" />
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-        
-        <p className="text-center text-slate-400 mt-6 font-medium">
-          {loadError ? '网络连接超时' : '正在加载课程...'}
-        </p>
-        {loadError && (
-          <div className="text-center mt-4">
-            <button 
-              onClick={() => loadSkillTree(true)}
-              className="px-6 py-2 bg-primary text-white font-bold rounded-xl border-2 border-dark shadow-neo-sm hover:shadow-neo transition-all"
-            >
-              点击重试
-            </button>
-          </div>
-        )}
-      </div>
-    );
-  }
-
+  const [dialog, toggle] = useState(false);
+  const [filter, setFilter] = useState('all');
+  const day = getUnlockedDay(progress, localDateKey(today));
+  const completed = getCompletedCount(progress);
+  const didChallenge = !!progress.days[String(day)]?.completedAt;
+  const plan = planDay(catalog, goal, records, scores, today, unlocked);
+  const { primary, groups } = plan;
+  const review = primary.type === 'review';
+  const group = groups.find((s) => s.lessons.some((l) => l.id === primary.id));
+  const activityDays = new Set(records.map((r) => localDateKey(new Date(r.at))));
+  const dates = week.map((name, i) => {
+    const date = new Date(today);
+    date.setDate(date.getDate() - ((today.getDay() + 6) % 7) + i);
+    return { name, day: date.getDate(), key: localDateKey(date) };
+  });
+  const weekDone = dates.filter((d) => activityDays.has(d.key)).length;
+  const warm = goal.score != null;
+  const fresh = !warm && !records.length && !scores.size;
+  const showReport = plan.finished && !plan.placed && !review;
+  const showTitle = showReport
+    ? '今天的目标达成了'
+    : review
+      ? '再听一次，找回错音'
+      : primary.id === 'single_note_1_l1'
+        ? '从中央 C 开始'
+        : primary.title;
+  const description = showReport
+    ? '本机已记录今天的训练。看看这周的进步，或再练一课。'
+    : review
+      ? primary.title + ' 有 ' + plan.mistakes[0].wrong.length + ' 道错题，集中练一次。'
+      : primary.id === 'single_note_1_l1'
+        ? '先听 Do 和 Re，再试着分辨它们。第一课不用读谱。'
+        : (primary.type === 'retry' ? '巩固上次的难点' : '接着练习') + ' · ' + (group?.name || '听音与哼唱');
+  const button = review
+    ? '订正错音'
+    : fresh
+      ? '开始第一课'
+      : primary.type === 'retry'
+        ? '再练一遍'
+        : '开始训练';
   return (
-    <div className="p-4 md:p-6 max-w-2xl mx-auto">
-      {/* Header - Neo-Brutalism Style */}
-      <MotionDiv
-        initial={{ opacity: 0, y: -20 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="mb-8"
-      >
-        <div className="bg-white border-3 border-dark rounded-2xl shadow-neo p-6 relative overflow-hidden">
-          {/* Decorative elements */}
-          <div className="absolute -top-4 -right-4 w-16 h-16 bg-secondary rounded-full border-3 border-dark opacity-50 z-0" />
-          <div className="absolute -bottom-2 -left-2 w-12 h-12 bg-accent rounded-full border-3 border-dark opacity-30 z-0" />
-          
-          <div className="relative z-10">
-            <div className="flex items-center gap-3 mb-2">
-              <div className="p-2 bg-primary rounded-xl border-3 border-dark shadow-neo-sm">
-                <BookOpen className="w-6 h-6 text-white" />
-              </div>
-              <h1 className="text-2xl md:text-3xl font-black text-dark flex-1">学习中心</h1>
-              <MotionButton
-                whileHover={{ scale: 1.05, rotate: 180 }}
-                whileTap={{ scale: 0.95 }}
-                aria-label="刷新课程" onClick={handleRefresh}
-                disabled={isRefreshing}
-                className="p-2 bg-slate-100 rounded-xl border-2 border-dark hover:bg-slate-200 transition-colors disabled:opacity-50"
-              >
-                <RefreshCw className={`w-5 h-5 text-dark ${isRefreshing ? 'animate-spin' : ''}`} />
-              </MotionButton>
-            </div>
-            <p className="text-slate-500 font-bold">系统化学习，解锁你的音乐潜能 🎵</p>
+    <div className="studio-page">
+      <div className="studio-title">
+        <div>
+          <h1>今日练耳</h1>
+          <span>
+            {today.getMonth() + 1} 月 {today.getDate()} 日 · 星期{week[(today.getDay() + 6) % 7]}
+          </span>
+        </div>
+        <button className="ghost-action" onClick={() => toggle(true)}>
+          <SlidersHorizontal size={16} />
+          每天 {goal.minutes} 分钟
+        </button>
+      </div>
+      {(syncError || offline) && (
+        <div className="studio-sync" role="status">
+          {offline ? '正在使用内置课程，可继续练习。' : '云端进度暂时无法更新，本机训练记录仍可查看。'}
+          <button disabled={refreshing} onClick={refresh}>
+            {refreshing ? '刷新中…' : '重试'}
+          </button>
+        </div>
+      )}
+      {localOnly.size > 0 && !syncError && (
+        <div className="studio-sync">
+          {localOnly.size} 课已在本机通过，云端尚未确认。
+          <button disabled={refreshing} onClick={refresh}>
+            刷新进度
+          </button>
+        </div>
+      )}
+      <section className="studio-hero" aria-labelledby="hero-title">
+        <div className="hero-body">
+          <div className="hero-label">
+            <span className="hero-dot" />
+            {showReport
+              ? '今日已完成'
+              : review
+                ? '错音复练'
+                : plan.placed || (warm && !records.length)
+                  ? '测评推荐'
+                  : '今日计划'}
+            <i /> {Math.min(plan.target, plan.count)} / {plan.target} 项
+          </div>
+          <h2 id="hero-title">{showTitle}</h2>
+          <p>{description}</p>
+          <div className="hero-links">
+            <Link className="hero-play" to={showReport ? '/notebook' : primary.url}>
+              {showReport ? <BookOpenCheck size={19} /> : <Play size={18} fill="currentColor" />}
+              {showReport ? '查看成长周报' : button}
+            </Link>
+            {showReport ? (
+              <Link to={primary.url}>
+                继续加练 <ChevronRight size={16} />
+              </Link>
+            ) : fresh ? (
+              <Link to="/onboarding">
+                测一测起点 <ChevronRight size={16} />
+              </Link>
+            ) : (
+              <Link to="/notebook">
+                我的错音本 <ChevronRight size={16} />
+              </Link>
+            )}
           </div>
         </div>
-      </MotionDiv>
+        <Keyboard />
+      </section>
+      <div className="studio-path" aria-label="今日训练安排">
+        <Clock3 size={17} />
+        <b>约 {goal.minutes} 分钟</b>
+        {plan.completedToday.slice(0, plan.target).map((name, i) => (
+          <span key={i + name} className="done-step">
+            <CheckCircle2 size={15} />
+            {name}
+          </span>
+        ))}
+        {!plan.finished &&
+          plan.tasks.map((t, i) => (
+            <span key={t.id + t.type}>
+              <ChevronRight size={14} />
+              {i === 0 && <i />}
+              {t.type === 'review' ? '错音复练' : t.title}
+            </span>
+          ))}
+        <span className="scope-hint">{user ? '今日安排按本机记录更新' : '进度保存在此浏览器'}</span>
+      </div>
 
-      <MotionDiv initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} className="mb-7">
-        <Link to="/challenge-30">
-          <div className="overflow-hidden rounded-2xl border-3 border-dark bg-dark text-white shadow-neo transition-transform hover:-translate-y-1">
-            <div className="grid gap-4 p-6 sm:grid-cols-[1fr_auto] sm:items-center">
-              <div>
-                <div className="flex items-center gap-2 text-sm font-black text-accent"><Flame className="h-5 w-5" />30 天音感挑战</div>
-                <h2 className="mt-3 text-3xl font-black">第 {challengeDay} 天：{todayChallenge.title}</h2>
-                <p className="mt-2 font-medium text-white/70">{todayChallenge.goal}</p>
-                <div className="mt-4 flex flex-wrap gap-3 text-sm font-bold text-white/75"><span className="flex items-center gap-1.5"><Clock3 className="h-4 w-4" />约 8 分钟</span><span className="flex items-center gap-1.5"><CalendarDays className="h-4 w-4" />已完成 {challengeCompleted}/30 天</span></div>
-              </div>
-              <div className="flex h-14 items-center justify-center gap-2 rounded-xl border-2 border-white bg-primary px-5 font-black shadow-[4px_4px_0_#fff]">
-                {challengeCompleted ? '继续今日训练' : '开始第 1 天'}<ChevronRight className="h-5 w-5" />
-              </div>
+      <div className="studio-columns">
+        <section className="course-library">
+          <div className="library-heading">
+            <h2>系统课程</h2>
+            <div role="group" aria-label="课程难度">
+              {[['all', '全部'], ...categories].map(([key, name]) => (
+                <button type="button" key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>
+                  {name}
+                </button>
+              ))}
             </div>
-            <div className="border-t-2 border-white/20 bg-white/10 px-6 py-3"><div className="h-2 overflow-hidden rounded-full bg-white/20"><div className="h-full bg-accent" style={{ width: `${Math.round((challengeCompleted / 30) * 100)}%` }} /></div></div>
           </div>
-        </Link>
-      </MotionDiv>
-
-      {/* 复习入口卡片 - 始终显示 */}
-      {user && (
-        <MotionDiv
-          initial={{ opacity: 0, y: 20, scale: 0.95 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          whileHover={{ scale: 1.02 }}
-          whileTap={{ scale: 0.98 }}
-          className="mb-6"
-        >
-          <Card 
-            className={`!p-5 cursor-pointer ${
-              reviewCount > 0 
-                ? '!bg-gradient-to-r !from-primary !to-purple-600 !border-primary' 
-                : '!bg-slate-50 !border-slate-300'
-            }`}
-            onClick={() => navigate('/review')}
-          >
-            <div className="flex items-center gap-4">
-              <div className={`w-14 h-14 rounded-xl flex items-center justify-center border-2 ${
-                reviewCount > 0 
-                  ? 'bg-white/20 border-white/30' 
-                  : 'bg-white border-dark'
-              }`}>
-                <Brain className={`w-7 h-7 ${reviewCount > 0 ? 'text-white' : 'text-primary'}`} />
-              </div>
-              <div className="flex-1">
-                <div className="flex items-center gap-2">
-                  <h3 className={`font-black text-lg ${reviewCount > 0 ? 'text-white' : 'text-dark'}`}>
-                    复习中心
-                  </h3>
-                  {reviewCount > 0 && (
-                    <span className="px-2 py-0.5 bg-white/20 rounded-full text-sm font-black text-white flex items-center gap-1">
-                      <AlertCircle className="w-3 h-3" />
-                      {reviewCount} 个待复习
+          <div className="course-grid">
+            {groups.map((skill, idx) => {
+              if (filter !== 'all' && skill.category !== filter) return null;
+              const finished = skill.lessons.filter((l) => scores.has(l.id)).length;
+              const prev = groups.find((g) => g.id === skill.prerequisite_skill_id);
+              const active = canStudy(skill, catalog, scores, goal, unlocked);
+              const Icon = icons[idx % icons.length];
+              return (
+                <Link
+                  className={'course-tile tone-' + (idx % 4)}
+                  key={skill.id}
+                  to={'/learn/skill/' + skill.id}
+                >
+                  <div className="course-top">
+                    <span className="course-icon">
+                      <Icon size={23} />
                     </span>
+                    <small>
+                      {categories.find(([key]) => key === skill.category)?.[1]} · {skill.lessons.length} 课
+                    </small>
+                    {finished === skill.lessons.length ? (
+                      <CheckCircle2 size={18} color="#18845f" />
+                    ) : active ? (
+                      <ChevronRight size={19} />
+                    ) : (
+                      <LockKeyhole size={16} />
+                    )}
+                  </div>
+                  <h3>{skill.name}</h3>
+                  <p>{skill.description.replace('La-Ti', 'La-Si')}</p>
+                  {!active && prev ? (
+                    <span className="course-foot">
+                      <LockKeyhole size={13} />
+                      建议先完成{prev.name}
+                    </span>
+                  ) : (
+                    <div className="course-foot">
+                      <div className="course-meter">
+                        <i style={{ width: (100 * finished) / Math.max(1, skill.lessons.length) + '%' }} />
+                      </div>
+                      <span>
+                        {finished}/{skill.lessons.length}
+                      </span>
+                    </div>
+                  )}
+                </Link>
+              );
+            })}
+          </div>
+        </section>
+        <aside className="learning-aside">
+          <div className="aside-card">
+            <div className="aside-heading">
+              <h2>本周练习</h2>
+              <Link to="/notebook">
+                周报 <ChevronRight size={14} />
+              </Link>
+            </div>
+            <div className="week-row">
+              {dates.map((d) => (
+                <div key={d.key} className={d.key === localDateKey(today) ? 'is-today' : ''}>
+                  <span>{d.name}</span>
+                  {activityDays.has(d.key) ? (
+                    <b className="is-done" aria-label="已练习">
+                      <Check size={15} strokeWidth={3} />
+                    </b>
+                  ) : (
+                    <b>{d.day}</b>
                   )}
                 </div>
-                <p className={`font-medium text-sm ${reviewCount > 0 ? 'text-white/80' : 'text-slate-500'}`}>
-                  {reviewCount > 0 ? '科学复习，高效记忆' : '暂无待复习内容'}
-                </p>
-              </div>
-              <ChevronRight className={`w-6 h-6 ${reviewCount > 0 ? 'text-white/80' : 'text-slate-400'}`} />
+              ))}
             </div>
-          </Card>
-        </MotionDiv>
-      )}
-
-      {/* Skill Tree */}
-      {(usingFallback || loadError) && (
-        <div role="status" className="mb-6 rounded-xl border-3 border-dark bg-amber-50 p-4 font-medium text-amber-900 shadow-neo-sm">
-          {usingFallback ? '云端课程暂时无法连接。核心练习仍可正常使用。' : '学习进度暂时无法刷新，当前显示的记录可能不完整。'}
-          <button className="ml-2 font-bold underline" disabled={isRefreshing} onClick={handleRefresh}>重试</button>
-        </div>
-      )}
-      <div className="space-y-8">
-        {categoryOrder.map((category, catIndex) => {
-          const categorySkills = groupedSkills[category];
-          if (!categorySkills || categorySkills.length === 0) return null;
-
-          return (
-            <MotionDiv
-              key={category}
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: catIndex * 0.1 }}
-            >
-              {/* Category Header */}
-              <div className="flex items-center gap-3 mb-4">
-                <div className={`px-4 py-1.5 rounded-full text-white font-black text-sm border-3 border-dark shadow-neo-sm ${getCategoryColor(category)}`}>
-                  {getCategoryLabel(category)}
-                </div>
-                <div className="flex-1 h-1 bg-slate-200 rounded-full border border-dark/20"></div>
-              </div>
-
-              {/* Skills in Category */}
-              <div className="space-y-4">
-                {categorySkills.map((skill, index) => {
-                  const status = getSkillStatus(skill);
-                  const counts = lessonCounts.get(skill.id) || { total: 0, completed: 0 };
-                  const isLocked = status === 'locked';
-                  const isCompleted = status === 'completed';
-                  const progress = counts.total > 0 ? (counts.completed / counts.total) * 100 : 0;
-
-                  return (
-                    <MotionDiv
-                      key={skill.id}
-                      initial={{ opacity: 0, x: -20 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      transition={{ delay: index * 0.05 }}
-                      whileHover={!isLocked ? { scale: 1.02, x: 4 } : {}}
-                      whileTap={!isLocked ? { scale: 0.98 } : {}}
-                    >
-                      <Link 
-                        to={isLocked ? '#' : usingFallback ? '/practice' : `/learn/skill/${skill.id}`}
-                        onClick={(e) => isLocked && e.preventDefault()}
-                      >
-                        <Card 
-                          className={`
-                            !p-5 flex items-center gap-4 transition-all
-                            ${isLocked 
-                              ? 'opacity-50 cursor-not-allowed' 
-                              : 'hover:shadow-neo-lg cursor-pointer'
-                            }
-                            ${isCompleted ? '!border-secondary !bg-white' : ''}
-                          `}
-                        >
-                          {/* Icon */}
-                          <div className={`
-                            w-16 h-16 rounded-2xl flex items-center justify-center text-3xl
-                            border-3 border-dark shadow-neo-sm
-                            ${isCompleted 
-                              ? 'bg-secondary text-white' 
-                              : isLocked 
-                                ? 'bg-slate-200 text-slate-400' 
-                                : 'bg-white'
-                            }
-                          `}>
-                            {isLocked ? (
-                              <Lock className="w-7 h-7" />
-                            ) : isCompleted ? (
-                              <CheckCircle className="w-8 h-8" />
-                            ) : (
-                              skill.icon
-                            )}
-                          </div>
-
-                          {/* Content */}
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-2">
-                              <h3 className="font-black text-lg text-dark truncate">{skill.name}</h3>
-                              {isCompleted && <Sparkles className="w-4 h-4 text-secondary" />}
-                            </div>
-                            <p className="text-sm text-slate-500 font-medium truncate">{skill.description}</p>
-                            
-                            {/* Progress Bar */}
-                            {!isLocked && counts.total > 0 && (
-                              <div className="mt-3 flex items-center gap-3">
-                                <div className="flex-1 h-3 bg-slate-200 rounded-full overflow-hidden border-2 border-dark">
-                                  <MotionDiv 
-                                    className="h-full bg-gradient-to-r from-secondary to-primary rounded-full"
-                                    initial={{ width: 0 }}
-                                    animate={{ width: `${progress}%` }}
-                                    transition={{ duration: 0.5, delay: 0.2 }}
-                                  />
-                                </div>
-                                <span className="text-sm font-black text-slate-500 min-w-[40px]">
-                                  {counts.completed}/{counts.total}
-                                </span>
-                              </div>
-                            )}
-                          </div>
-
-                          {/* Arrow */}
-                          {!isLocked && (
-                            <div className={`
-                              p-2 rounded-xl border-2 border-dark
-                              ${isCompleted ? 'bg-secondary text-white' : 'bg-slate-100 text-dark'}
-                            `}>
-                              <ChevronRight className="w-5 h-5" />
-                            </div>
-                          )}
-                        </Card>
-                      </Link>
-                    </MotionDiv>
-                  );
-                })}
-              </div>
-            </MotionDiv>
-          );
-        })}
-      </div>
-
-      {/* Empty State */}
-      {skills.length === 0 && !loading && (
-        <Card className="!p-8 text-center">
-          <div className="w-20 h-20 mx-auto mb-4 bg-slate-100 rounded-2xl border-3 border-dark flex items-center justify-center">
-            <BookOpen className="w-10 h-10 text-slate-300" />
+            <p className="week-hint">
+              {weekDone ? '本周已练习 ' + weekDone + ' 天，保持节奏。' : '完成一节课，点亮今天。'}
+            </p>
+            <Link to="/notebook" className="aside-link">
+              <NotebookTabs size={19} />
+              错音本<b>{plan.debt ? plan.debt + ' 题待练' : '暂无错题'}</b>
+              <ChevronRight size={16} />
+            </Link>
+            {user && (
+              <Link to="/review" className="aside-link">
+                <RotateCcw size={19} />
+                复习中心<b>{due ? due + ' 课待复习' : '查看计划'}</b>
+                <ChevronRight size={16} />
+              </Link>
+            )}
           </div>
-          <h3 className="font-black text-xl text-dark mb-2">课程暂时无法加载</h3>
-          <p className="text-slate-500 font-medium">你仍可以前往练习场进行听音和音准练习。</p>
-        </Card>
+          <Link to="/challenge-30" className="aside-card challenge-card">
+            <span className="challenge-heading">
+              <Flame size={20} />
+              30 天音感挑战 <b>{completed}/30</b>
+            </span>
+            <h3>
+              {completed === 30
+                ? '30 天挑战已完成'
+                : didChallenge
+                  ? '今天已完成训练'
+                  : '第 ' + day + ' 天 · ' + CHALLENGE_DAYS[day - 1].title}
+            </h3>
+            <p>{didChallenge ? '回看本次挑战与收藏' : CHALLENGE_DAYS[day - 1].goal}</p>
+            <span className="challenge-cta">
+              {completed === 30
+                ? '查看成长报告'
+                : didChallenge
+                  ? '回顾今天'
+                  : completed
+                    ? '继续挑战'
+                    : '开始挑战'}{' '}
+              <ArrowRight size={16} />
+            </span>
+            <Trophy className="trophy" size={94} strokeWidth={1.45} aria-hidden="true" />
+          </Link>
+          <Link className="aside-card inline-card" to="/onboarding">
+            <Sparkles size={20} />
+            测一测起点
+            <ChevronRight size={18} />
+          </Link>
+        </aside>
+      </div>
+      {dialog && (
+        <GoalDialog
+          minutes={goal.minutes}
+          close={() => toggle(false)}
+          save={(minutes) => updateGoal({ ...goal, minutes })}
+        />
       )}
     </div>
   );

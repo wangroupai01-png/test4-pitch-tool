@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { User, Flame, Star, Settings, LogOut, ChevronRight, Award, TrendingUp, Sparkles, Users } from 'lucide-react';
+import { User, Flame, Star, Settings, LogOut, ChevronRight, Award, TrendingUp, NotebookTabs, Users } from 'lucide-react';
 import { Card } from '../components/ui/Card';
-import { Button } from '../components/ui/Button';
+import { useTraining } from '../features/training/records';
+import { bestScores, loadGoal } from '../features/training/plan';
 import { useUserStore } from '../store/useUserStore';
 import { AuthModal } from '../components/auth/AuthModal';
 import { supabase } from '../lib/supabase';
@@ -197,61 +198,10 @@ export const Profile = () => {
 
   // 未登录时显示大的登录提示卡片
   if (isGuest) {
-    return (
-      <div className="p-4 md:p-6 max-w-2xl mx-auto">
-        <MotionDiv
-          initial={{ opacity: 0, y: 20, rotate: -1 }}
-          animate={{ opacity: 1, y: 0, rotate: 0 }}
-        >
-          <Card className="!p-8 text-center relative overflow-hidden">
-            {/* Decorative elements */}
-            <div className="absolute -top-6 -right-6 w-24 h-24 bg-secondary rounded-full border-3 border-dark opacity-20" />
-            <div className="absolute -bottom-4 -left-4 w-16 h-16 bg-accent rounded-full border-3 border-dark opacity-20" />
-            
-            <div className="relative z-10">
-              <div className="w-24 h-24 rounded-2xl bg-primary flex items-center justify-center mx-auto mb-6 border-3 border-dark shadow-neo rotate-3">
-                <User className="w-12 h-12 text-white" />
-              </div>
-              <h1 className="text-3xl font-black text-dark mb-2">欢迎来到音高大师</h1>
-              <p className="text-slate-500 font-bold mb-6">登录后可保存学习进度、参与排行榜</p>
-              <Button 
-                className="w-full text-lg py-4"
-                onClick={() => setShowAuthModal(true)}
-              >
-                🎵 登录 / 注册
-              </Button>
-            </div>
-          </Card>
-        </MotionDiv>
-
-        {/* 访客统计 */}
-        <MotionDiv
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.1 }}
-          className="mt-4"
-        >
-          <Card className="!p-5">
-            <h2 className="font-black text-lg text-dark mb-4 flex items-center gap-2">
-              <Sparkles className="w-5 h-5 text-accent" />
-              本地数据
-            </h2>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="text-center p-4 bg-primary/10 rounded-xl border-2 border-dark">
-                <p className="text-3xl font-black text-primary">{guestData.quizHighScore}</p>
-                <p className="text-sm font-bold text-slate-500 mt-1">听音最高分</p>
-              </div>
-              <div className="text-center p-4 bg-secondary/10 rounded-xl border-2 border-dark">
-                <p className="text-3xl font-black text-secondary">{guestData.singHighScore}</p>
-                <p className="text-sm font-bold text-slate-500 mt-1">哼唱最高分</p>
-              </div>
-            </div>
-          </Card>
-        </MotionDiv>
-
-        <AuthModal isOpen={showAuthModal} onClose={() => setShowAuthModal(false)} />
-      </div>
-    );
+    return <>
+      <GuestPanel onLogin={() => setShowAuthModal(true)} />
+      <AuthModal isOpen={showAuthModal} onClose={() => setShowAuthModal(false)} />
+    </>;
   }
 
   return (
@@ -337,6 +287,7 @@ export const Profile = () => {
       {/* Menu Items */}
       <div className="space-y-3">
         {[
+          { icon: NotebookTabs, label: '错音本与周报', color: 'text-primary', onClick: () => navigate('/notebook') },
           { icon: Users, label: '我的好友', color: 'text-secondary', onClick: () => navigate('/friends') },
           { icon: Award, label: '我的成就', color: 'text-yellow-500', onClick: () => navigate('/achievements') },
           { icon: TrendingUp, label: '能力分析', color: 'text-primary', onClick: () => navigate('/stats') },
@@ -388,3 +339,37 @@ export const Profile = () => {
     </div>
   );
 };
+
+
+function GuestPanel({onLogin}: {onLogin: () => void}) {
+  const records = useTraining('guest');
+  const data = useUserStore(state => state.guestData);
+  const completed = bestScores(records).size;
+  const goal = loadGoal('guest');
+  const links = [
+    ['/notebook', '错音本与周报', '回听错题，查看这周的练习'],
+    ['/learn', '今日计划', '每天约 ' + goal.minutes + ' 分钟'],
+    ['/onboarding', '测一测起点', '用 5 道题挑选适合你的课程'],
+    ['/challenge-30', '30 天挑战', '继续挑战，或导出挑战进度'],
+  ];
+  return (
+    <section className="mx-auto max-w-2xl px-4 py-7 md:py-12">
+      <h1 className="mb-5 text-2xl font-bold text-dark">我的练习</h1>
+      <div className="rounded-3xl bg-[#312462] p-6 text-white">
+        <p className="text-sm text-[#dbd4fa]">访客 · 当前浏览器</p>
+        <div className="mt-5 grid grid-cols-3 gap-2">
+          {[[completed, '已通过课程'], [data.quizHighScore || '—','听音最高分'], [data.singHighScore || '—','哼唱最高分']].map(([value,label])=>
+            <div key={label}><b className="block text-3xl">{value}</b><span className="text-xs text-[#ddd7f8]">{label}</span></div>
+          )}
+        </div>
+      </div>
+      <div className="my-5 divide-y divide-slate-100 rounded-3xl border border-[#e7e4f6] bg-white px-5">
+        {links.map(([url,title,desc])=><Link key={url} to={url} className="flex items-center justify-between gap-2 py-4 hover:text-primary">
+          <span><b>{title}</b><small className="mt-1 block text-sm text-slate-500">{desc}</small></span><ChevronRight size={18}/>
+        </Link>)}
+      </div>
+      <p className="mb-4 text-sm leading-6 text-slate-600">访客课程进度和错音只保存在此浏览器，清除网站数据后会丢失。登录后会使用独立的账号记录。</p>
+      <button className="solid-action w-full" onClick={onLogin}>登录 / 注册</button>
+    </section>
+  );
+}

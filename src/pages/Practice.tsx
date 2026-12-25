@@ -1,158 +1,109 @@
-import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { motion } from 'framer-motion';
-import { Mic, Headphones, Music, Dumbbell, ArrowRight, Lightbulb } from 'lucide-react';
-import { Card } from '../components/ui/Card';
+import { ArrowRight, AudioLines, Headphones, Mic, Waves, Check } from 'lucide-react';
 
-const MotionDiv = motion.div as any;
-
-const practiceModesData = [
+const modes = [
   {
-    id: 'free',
-    title: '自由哼唱',
-    description: '实时音高可视化，无评分压力，自由探索你的音域',
-    icon: Mic,
-    colorVariant: 'accent',
-    bgColor: 'bg-accent',
-    path: '/free',
-  },
-  {
-    id: 'quiz',
-    title: '听音辨位',
-    description: '聆听音符，在钢琴键盘上找到正确的位置',
-    icon: Headphones,
-    colorVariant: 'secondary',
-    bgColor: 'bg-secondary',
     path: '/quiz',
+    title: '听音辨位',
+    tag: '听觉训练',
+    description: '听一个音，在键盘上找到它。由浅入深地熟悉音高。',
+    icon: Headphones,
+    number: '01',
+    background: 'bg-[#ece7ff]',
+    color: 'text-[#6845e6]',
   },
   {
-    id: 'sing',
-    title: '哼唱闯关',
-    description: '根据目标音高哼唱，挑战你的音准极限',
-    icon: Music,
-    colorVariant: 'primary',
-    bgColor: 'bg-primary',
     path: '/sing',
+    title: '哼唱闯关',
+    tag: '音准训练',
+    description: '跟着示范轻轻哼唱，实时提示偏高、偏低与保持。',
+    icon: Mic,
+    number: '02',
+    background: 'bg-[#e3f5ee]',
+    color: 'text-[#248263]',
+  },
+  {
+    path: '/free',
+    title: '自由哼唱',
+    tag: '探索与录音',
+    description: '找到舒服的音域，录下自己的声音，听见每一点进步。',
+    icon: Waves,
+    number: '03',
+    background: 'bg-[#fff0df]',
+    color: 'text-[#a97435]',
   },
 ];
 
-export const Practice = () => {
-  const [hoveredMode, setHoveredMode] = useState<string | null>(null);
-
-  return (
-    <div className="p-4 md:p-6 max-w-2xl mx-auto">
-      {/* Header - Neo-Brutalism Style */}
-      <MotionDiv
-        initial={{ opacity: 0, y: -20 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="mb-8"
-      >
-        <div className="bg-white border-3 border-dark rounded-2xl shadow-neo p-6 relative overflow-hidden">
-          {/* Decorative elements */}
-          <div className="absolute -top-4 -right-4 w-16 h-16 bg-accent rounded-full border-3 border-dark opacity-50" />
-          <div className="absolute -bottom-2 -left-2 w-12 h-12 bg-primary rounded-full border-3 border-dark opacity-30" />
-          
-          <div className="relative z-10">
-            <div className="flex items-center gap-3 mb-2">
-              <div className="p-2 bg-accent rounded-xl border-3 border-dark shadow-neo-sm">
-                <Dumbbell className="w-6 h-6 text-white" />
-              </div>
-              <h1 className="text-2xl md:text-3xl font-black text-dark">练习场</h1>
-            </div>
-            <p className="text-slate-500 font-bold">自由练习，无拘无束 🎤</p>
+export const Practice = () => (
+  <div className="mx-auto max-w-5xl px-4 pb-28 pt-7 text-[#201e39] sm:px-7 sm:pt-10">
+    <div className="mb-7 flex items-center gap-2 text-xs font-bold tracking-[0.16em] text-[#6845e6]">
+      <AudioLines size={17} /> MELODY PRACTICE
+    </div>
+    <header className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+      <div>
+        <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">练习场</h1>
+        <p className="mt-3 max-w-xl text-sm leading-7 text-[#77738b]">
+          给耳朵一点时间，也给自己一点耐心。选择今天想练习的能力。
+        </p>
+      </div>
+      <span className="flex shrink-0 items-center gap-2 text-xs text-[#77738b]">
+        <Check size={15} className="text-emerald-600" /> 游客也能开始练习
+      </span>
+    </header>
+    <section className="relative mb-8 overflow-hidden rounded-[28px] bg-[#201e39] px-6 py-7 text-white sm:px-9 sm:py-9">
+      <div className="pointer-events-none absolute -right-16 -top-24 h-72 w-72 rounded-full bg-[#6845e6]/30 blur-3xl" />
+      <div className="relative flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="mb-3 text-[11px] font-bold tracking-[0.16em] text-[#b6edda]">推荐起点 · 约 2 分钟</p>
+          <h2 className="text-2xl font-bold sm:text-3xl">先认识三个声音</h2>
+          <p className="mt-3 max-w-lg text-sm leading-7 text-[#c7c3d6]">
+            从 C、D、E 三个白键开始。先听参考音，再慢慢作答，第一次也能找到方法。
+          </p>
+          <div className="mt-4 flex gap-5 text-xs text-[#c7c3d6]">
+            <span>不限时</span>
+            <span>不需要麦克风</span>
+            <span>随时重听</span>
           </div>
         </div>
-      </MotionDiv>
-
-      {/* Practice Modes - Card Grid */}
-      <div className="space-y-6">
-        {practiceModesData.map((mode, index) => (
-          <MotionDiv
-            key={mode.id}
-            initial={{ opacity: 0, scale: 0.95, y: 20 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            transition={{ delay: index * 0.1, type: 'spring' }}
-            onHoverStart={() => setHoveredMode(mode.id)}
-            onHoverEnd={() => setHoveredMode(null)}
-            whileHover={{ scale: 1.02, x: 4 }}
-            whileTap={{ scale: 0.98 }}
-          >
-            <Link to={mode.path}>
-              <Card 
-                variant={hoveredMode === mode.id ? (mode.colorVariant as any) : 'white'}
-                className="!p-0 overflow-hidden transition-colors duration-200 cursor-pointer h-full"
-              >
-                <div className="flex h-full min-h-[160px]">
-                  {/* Icon Side */}
-                  <div className={`
-                    ${mode.bgColor} w-32 md:w-40 flex items-center justify-center border-r-3 border-dark shrink-0
-                    ${hoveredMode === mode.id ? 'bg-white/90' : ''}
-                  `}>
-                    <MotionDiv
-                      animate={hoveredMode === mode.id ? { rotate: 12, scale: 1.1 } : { rotate: 0, scale: 1 }}
-                      transition={{ type: 'spring', stiffness: 300 }}
-                      className={`
-                        p-5 rounded-2xl border-3 border-dark shadow-neo-sm
-                        ${hoveredMode === mode.id ? 'bg-white' : 'bg-white/20'}
-                      `}
-                    >
-                      <mode.icon className={`w-12 h-12 ${hoveredMode === mode.id ? 'text-dark' : 'text-white'}`} />
-                    </MotionDiv>
-                  </div>
-                  
-                  {/* Content Side */}
-                  <div className="flex-1 p-6 flex flex-col justify-between">
-                    <div>
-                      <h3 className="font-black text-2xl md:text-3xl">{mode.title}</h3>
-                      <p className="text-base font-bold opacity-80 mt-3 leading-relaxed">
-                        {mode.description}
-                      </p>
-                    </div>
-                    
-                    {/* Arrow */}
-                    <div className="flex justify-end mt-4">
-                      <div className={`
-                        p-2.5 rounded-xl transform transition-all border-2
-                        ${hoveredMode === mode.id 
-                          ? 'bg-white text-dark border-dark shadow-neo-sm translate-x-1' 
-                          : 'bg-dark text-white border-transparent'
-                        }
-                      `}>
-                        <ArrowRight className="w-6 h-6" />
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </Card>
-            </Link>
-          </MotionDiv>
-        ))}
+        <Link
+          to="/quiz?guide=beginner"
+          className="inline-flex shrink-0 items-center justify-center gap-3 self-start rounded-xl bg-[#b6edda] px-5 py-3.5 text-sm font-bold text-[#201e39] transition hover:bg-[#cbf6e5] sm:self-center"
+        >
+          开始新手练习 <ArrowRight size={17} />
+        </Link>
       </div>
-
-      {/* Tips Card */}
-      <MotionDiv
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.4 }}
-        className="mt-8"
-      >
-        <Card className="!p-5 !bg-gradient-to-br !from-primary/5 !to-secondary/5 relative overflow-hidden">
-          <div className="absolute -top-2 -right-2 w-12 h-12 bg-secondary/20 rounded-full border-2 border-dark/10" />
-          
-          <div className="relative z-10">
-            <h4 className="font-black text-dark flex items-center gap-2 text-lg">
-              <div className="p-1.5 bg-secondary rounded-lg border-2 border-dark">
-                <Lightbulb className="w-4 h-4 text-white" />
-              </div>
-              练习小贴士
-            </h4>
-            <p className="text-sm text-slate-600 font-medium mt-3 leading-relaxed">
-              每天练习 <span className="font-black text-primary">10-15分钟</span> 效果最佳。
-              先从「听音辨位」开始训练音感，再挑战「哼唱闯关」提升音准！
-            </p>
-          </div>
-        </Card>
-      </MotionDiv>
+    </section>
+    <div className="mb-4 flex items-center justify-between">
+      <h2 className="text-base font-bold">按你的节奏练习</h2>
+      <span className="text-xs text-[#9993aa]">每次专注一件事</span>
     </div>
-  );
-};
+    <div className="grid gap-4 md:grid-cols-3">
+      {modes.map((mode) => (
+        <Link
+          key={mode.path}
+          to={mode.path}
+          className="group flex min-h-[255px] flex-col rounded-[24px] border border-[#e8e5ef] bg-white p-6 transition hover:-translate-y-1 hover:border-[#c5b8ef] hover:shadow-[0_12px_30px_-18px_#6845e650]"
+        >
+          <div className="mb-7 flex items-center justify-between">
+            <span
+              className={`flex h-12 w-12 items-center justify-center rounded-2xl ${mode.background} ${mode.color}`}
+            >
+              <mode.icon size={23} strokeWidth={1.8} />
+            </span>
+            <span className="text-xs font-medium text-[#b0aabe]">{mode.number}</span>
+          </div>
+          <div className="mb-2 text-[11px] font-bold tracking-wide text-[#9993aa]">{mode.tag}</div>
+          <h3 className="text-xl font-bold">{mode.title}</h3>
+          <p className="mt-3 flex-1 text-sm leading-7 text-[#827b94]">{mode.description}</p>
+          <span className="mt-6 flex items-center gap-2 text-xs font-bold text-[#6845e6]">
+            进入练习 <ArrowRight size={15} className="transition group-hover:translate-x-1" />
+          </span>
+        </Link>
+      ))}
+    </div>
+    <p className="mt-7 flex items-start gap-2 text-xs leading-6 text-[#938ca3]">
+      <Headphones size={15} className="mt-1 shrink-0" />{' '}
+      哼唱时推荐戴耳机，让麦克风更清楚地听见你。先试音，再正式挑战。
+    </p>
+  </div>
+);

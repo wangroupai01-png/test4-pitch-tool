@@ -1,14 +1,13 @@
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ChevronDown, Volume2 } from 'lucide-react';
-import { 
-  INSTRUMENTS, 
-  type InstrumentId, 
+import {
+  INSTRUMENTS,
+  type InstrumentId,
   useCurrentInstrument,
-  setCurrentInstrument, 
-  preloadInstrument 
+  useAudioPlayer,
+  setCurrentInstrument,
 } from '../../hooks/useAudioPlayer';
-import { useAudioPlayer } from '../../hooks/useAudioPlayer';
 
 const MotionDiv = motion.div as any;
 
@@ -19,9 +18,7 @@ interface InstrumentSelectorProps {
 export const InstrumentSelector = ({ compact = false }: InstrumentSelectorProps) => {
   const [isOpen, setIsOpen] = useState(false);
   const selectedInstrument = useCurrentInstrument();
-  const [loading, setLoading] = useState(false);
-  const [loadingProgress, setLoadingProgress] = useState(0);
-  const { playNote } = useAudioPlayer();
+  const { playNote, isLoading: loading, notice, error } = useAudioPlayer();
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   // 点击外部关闭
@@ -36,56 +33,36 @@ export const InstrumentSelector = ({ compact = false }: InstrumentSelectorProps)
   }, []);
 
   // 按类别分组乐器
-  const instrumentsByCategory = Object.entries(INSTRUMENTS).reduce((acc, [id, info]) => {
-    if (!acc[info.category]) {
-      acc[info.category] = [];
-    }
-    acc[info.category].push({ id: id as InstrumentId, ...info });
-    return acc;
-  }, {} as Record<string, { id: InstrumentId; name: string; icon: string; category: string }[]>);
+  const instrumentsByCategory = Object.entries(INSTRUMENTS).reduce(
+    (acc, [id, info]) => {
+      if (!acc[info.category]) {
+        acc[info.category] = [];
+      }
+      acc[info.category].push({ id: id as InstrumentId, ...info });
+      return acc;
+    },
+    {} as Record<string, { id: InstrumentId; name: string; icon: string; category: string }[]>,
+  );
 
-  // 播放动听的试听旋律 (C-E-G-高C 分解大三和弦)
-  const playPreviewMelody = async (instrumentId: InstrumentId) => {
-    const melody = [
-      { freq: 261.63, delay: 0 },      // C4
-      { freq: 329.63, delay: 400 },    // E4
-      { freq: 392.00, delay: 800 },    // G4
-      { freq: 523.25, delay: 1200 },   // C5
-    ];
-    
-    for (const note of melody) {
-      setTimeout(() => {
-        playNote(note.freq, 0.8, undefined, instrumentId);
-      }, note.delay);
-    }
-  };
-
-  // 选择乐器
-  const handleSelectInstrument = async (instrumentId: InstrumentId) => {
-    setLoading(true);
-    setLoadingProgress(0);
+  // A single preview loads only the selected note. A subsequent selection cancels it.
+  function handleSelectInstrument(instrumentId: InstrumentId) {
     setCurrentInstrument(instrumentId);
-    
-    // 先完成预加载，显示进度
-    await preloadInstrument(instrumentId, (loaded, total) => {
-      setLoadingProgress(Math.round((loaded / total) * 100));
-    });
-    
-    // 预加载完成后播放旋律
-    playPreviewMelody(instrumentId);
-    
-    // 延迟关闭，让用户听到完整旋律
-    setTimeout(() => {
-      setLoading(false);
-      setLoadingProgress(0);
-      setIsOpen(false);
-    }, 1500);
-  };
+    void playNote(261.63, 0.85, undefined, instrumentId);
+  }
 
   const currentInstrument = INSTRUMENTS[selectedInstrument];
 
   return (
-    <div ref={dropdownRef} className="relative">
+    <div
+      ref={dropdownRef}
+      className="relative"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          setIsOpen(false);
+          dropdownRef.current?.querySelector('button')?.focus();
+        }
+      }}
+    >
       {/* 触发按钮 */}
       <button
         aria-label={'乐器音色 · ' + currentInstrument.name}
@@ -95,7 +72,7 @@ export const InstrumentSelector = ({ compact = false }: InstrumentSelectorProps)
           bg-white hover:bg-slate-50 transition-all shadow-neo-sm
           ${loading ? 'opacity-50' : ''}
         `}
-        disabled={loading}
+        aria-expanded={isOpen}
       >
         <span className="text-lg">{currentInstrument.icon}</span>
         {!compact && (
@@ -122,25 +99,15 @@ export const InstrumentSelector = ({ compact = false }: InstrumentSelectorProps)
                 <Volume2 className="w-4 h-4 text-primary" />
                 <span className="font-black text-sm">选择乐器音色</span>
               </div>
-              <p className="text-xs text-slate-500 mt-1">点击切换，自动试听</p>
-              
-              {/* 加载进度条 */}
-              {loading && (
-                <div className="mt-2">
-                  <div className="flex items-center justify-between text-xs mb-1">
-                    <span className="text-primary font-bold">加载音色中...</span>
-                    <span className="text-slate-500">{loadingProgress}%</span>
-                  </div>
-                  <div className="h-2 bg-slate-200 rounded-full overflow-hidden">
-                    <MotionDiv
-                      className="h-full bg-gradient-to-r from-primary to-secondary rounded-full"
-                      initial={{ width: 0 }}
-                      animate={{ width: `${loadingProgress}%` }}
-                      transition={{ duration: 0.2 }}
-                    />
-                  </div>
-                </div>
-              )}
+              <p role="status" className="text-xs text-slate-600 mt-1">
+                {loading
+                  ? '正在加载音色…'
+                  : error
+                    ? '试听失败，请重试'
+                    : notice
+                      ? '音色暂不可用，已用基础音试听'
+                      : '点击切换并试听，再点上方按钮收起'}
+              </p>
             </div>
 
             {/* 乐器列表 */}
@@ -155,9 +122,10 @@ export const InstrumentSelector = ({ compact = false }: InstrumentSelectorProps)
                         onClick={() => handleSelectInstrument(instrument.id)}
                         className={`
                           w-full flex items-center gap-3 px-3 py-2 rounded-lg transition-all text-left
-                          ${selectedInstrument === instrument.id
-                            ? 'bg-primary/10 border-2 border-primary'
-                            : 'hover:bg-slate-50 border-2 border-transparent'
+                          ${
+                            selectedInstrument === instrument.id
+                              ? 'bg-primary/10 border-2 border-primary'
+                              : 'hover:bg-slate-50 border-2 border-transparent'
                           }
                         `}
                       >

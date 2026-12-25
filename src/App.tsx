@@ -1,18 +1,19 @@
 import { lazy, Suspense, useEffect, useState, useCallback } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, Link, useLocation } from 'react-router-dom';
+import { Learn } from './pages/Learn';
 import { TabLayout } from './components/layout/TabLayout';
 import { useUserStore } from './store/useUserStore';
 import { AchievementToast, registerAchievementCallback } from './components/game/AchievementToast';
 import { LevelUpToast, registerLevelUpCallback } from './components/game/LevelUpToast';
 import { XPBar } from './components/game/XPBar';
 
+const Notebook = lazy(() => import('./pages/Notebook').then(({ Notebook }) => ({default: Notebook})));
 const ResetPassword = lazy(() => import('./pages/ResetPassword').then(({ ResetPassword }) => ({ default: ResetPassword })));
 const Home = lazy(() => import('./pages/Home').then(({ Home }) => ({ default: Home })));
 const Onboarding = lazy(() => import('./pages/Onboarding').then(({ Onboarding }) => ({ default: Onboarding })));
 const FreeMode = lazy(() => import('./pages/FreeMode').then(({ FreeMode }) => ({ default: FreeMode })));
 const QuizMode = lazy(() => import('./pages/QuizMode').then(({ QuizMode }) => ({ default: QuizMode })));
 const SingMode = lazy(() => import('./pages/SingMode').then(({ SingMode }) => ({ default: SingMode })));
-const Learn = lazy(() => import('./pages/Learn').then(({ Learn }) => ({ default: Learn })));
 const Practice = lazy(() => import('./pages/Practice').then(({ Practice }) => ({ default: Practice })));
 const Compete = lazy(() => import('./pages/Compete').then(({ Compete }) => ({ default: Compete })));
 const Profile = lazy(() => import('./pages/Profile').then(({ Profile }) => ({ default: Profile })));
@@ -55,31 +56,11 @@ const GlobalXPBar = () => {
   return <XPBar />;
 };
 
-// 游客 Onboarding 检测组件
-const GuestOnboardingCheck = () => {
-  const location = useLocation();
-  const { isGuest, isLoading, onboardingCompleted, recoveryUserId } = useUserStore();
-  if (recoveryUserId && location.pathname !== '/reset-password') {
-    return <Navigate to="/reset-password" replace />;
-  }
-  
-  // 只在以下条件满足时重定向到 onboarding：
-  // 1. 加载完成
-  // 2. 是游客
-  // 3. 不是在 onboarding 页面
-  // 4. 是首页（/learn 或 /）
-  // 5. 全局状态和 localStorage 都显示未完成 onboarding
-  if (!isLoading && isGuest && location.pathname !== '/onboarding') {
-    const isMainPage = location.pathname === '/learn' || location.pathname === '/';
-    if (isMainPage) {
-      // 同时检查全局状态和 localStorage
-      const localCompleted = localStorage.getItem('onboarding_completed') === 'true';
-      if (!onboardingCompleted && !localCompleted) {
-        return <Navigate to="/onboarding" replace />;
-      }
-    }
-  }
-  
+const RouteGuard = () => {
+  const { pathname, search } = useLocation();
+  const recoveryUserId = useUserStore(state => state.recoveryUserId);
+  useEffect(()=>{ window.scrollTo({top:0,behavior:'instant'}); }, [pathname, search]);
+  if (recoveryUserId && pathname !== '/reset-password') return <Navigate to="/reset-password" replace />;
   return null;
 };
 
@@ -153,8 +134,8 @@ function App() {
         <GlobalXPBar />
         <OnboardingRetry />
         
-        {/* 游客 Onboarding 检测 */}
-        <GuestOnboardingCheck />
+
+        <RouteGuard />
         
         <Suspense fallback={<PageLoader />}>
         <Routes>
@@ -167,6 +148,7 @@ function App() {
           </Route>
           
           {/* Full Screen Routes (without tabs) */}
+          <Route path="/notebook" element={<Notebook />} />
           <Route path="/free" element={<FreeMode />} />
           <Route path="/quiz" element={<QuizMode />} />
           <Route path="/sing" element={<SingMode />} />
@@ -184,7 +166,7 @@ function App() {
           <Route path="/challenge-30" element={<Challenge30 />} />
           <Route path="/onboarding" element={<Onboarding />} />
           
-          {/* Legacy Home - redirect to Learn */}
+          {/* Legacy practice hub */}
           <Route path="/home" element={<Home />} />
           
           {/* Default redirect */}

@@ -1,255 +1,166 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { motion } from 'framer-motion';
-import { Trophy, Calendar, Users, ChevronRight, Crown, Medal, Zap, Flame } from 'lucide-react';
-import { Card } from '../components/ui/Card';
-import { Button } from '../components/ui/Button';
+import {
+  Trophy,
+  CalendarDays,
+  Users,
+  ArrowRight,
+  Crown,
+  Medal,
+  Zap,
+  Headphones,
+  Mic,
+  AudioLines,
+  Shuffle,
+  Check,
+} from 'lucide-react';
 import { Leaderboard } from '../components/game/Leaderboard';
 import { useUserStore } from '../store/useUserStore';
 import { LoginPrompt } from '../components/auth/LoginPrompt';
 
-const MotionDiv = motion.div as any;
+const dailyModes = [
+  { type: '自由挑战', description: '10题随机听辨、音程或跟唱', icon: Shuffle },
+  { type: '听音辨位', description: '10题单音识别，慢慢找到声音的位置', icon: Headphones },
+  { type: '哼唱挑战', description: '5个目标音，需要麦克风', icon: Mic },
+  { type: '音程识别', description: '10题基础音程，听清两个音的距离', icon: AudioLines },
+  { type: '混合挑战', description: '5题听辨 + 5题跟唱', icon: AudioLines },
+  { type: '极速挑战', description: '8题单音识别，限时30秒', icon: Zap },
+  { type: '高难挑战', description: '15题，尝试更宽的音域', icon: Headphones },
+];
 
 export const Compete = () => {
   const navigate = useNavigate();
   const { isGuest } = useUserStore();
   const [showLeaderboard, setShowLeaderboard] = useState(false);
   const [showLoginPrompt, setShowLoginPrompt] = useState(false);
-  const [loginTrigger, setLoginTrigger] = useState<'leaderboard' | 'daily'>('leaderboard');
-
-  // 处理需要登录的功能点击
-  const handleGuestAction = (trigger: 'leaderboard' | 'daily') => {
-    if (isGuest) {
-      setLoginTrigger(trigger);
-      setShowLoginPrompt(true);
-    } else if (trigger === 'leaderboard') {
-      setShowLeaderboard(true);
-    } else if (trigger === 'daily') {
-      navigate('/daily-challenge');
-    }
+  const day = new Date().getDay();
+  const daily = dailyModes[day];
+  const showRanking = () => {
+    if (isGuest) setShowLoginPrompt(true);
+    else setShowLeaderboard(true);
   };
-
-  // 每日挑战 - 根据星期几显示不同类型
-  const getDailyChallenge = () => {
-    const day = new Date().getDay();
-    const challenges = [
-      { type: '自由挑战', desc: '10题随机听辨、音程或跟唱', icon: '🎲' },
-      { type: '听音辨位', desc: '10题单音识别', icon: '🎧' },
-      { type: '哼唱挑战', desc: '5个目标音，需要麦克风', icon: '🎤' },
-      { type: '音程识别', desc: '10题基础音程听辨', icon: '🎵' },
-      { type: '混合挑战', desc: '5题听辨 + 5题跟唱', icon: '🎼' },
-      { type: '极速挑战', desc: '8题单音识别，限时30秒', icon: '⚡' },
-      { type: '高难挑战', desc: '15题，扩展音域', icon: '🔥' },
-    ];
-    return challenges[day];
-  };
-
-  const dailyChallenge = getDailyChallenge();
+  const entries = [
+    {
+      title: '排行榜',
+      description: '查看全服玩家排名',
+      detail: '听音辨位与哼唱闯关，分别记录你的最好表现。',
+      icon: Crown,
+      action: showRanking,
+      tag: '练习成绩',
+      color: 'bg-[#eee8ff] text-[#6845e6]',
+    },
+    {
+      title: '成长等级',
+      description: '累计XP，记录学习的脚步',
+      detail: '从每一次练习出发，看看自己已经走了多远。',
+      icon: Medal,
+      action: () => navigate('/league'),
+      tag: '长期进步',
+      color: 'bg-[#e4f5ee] text-[#2b8666]',
+    },
+    {
+      title: '好友PK',
+      description: '添加好友，互相挑战',
+      detail: '用同一组题目切磋听力，完成后再看彼此的成绩。',
+      icon: Users,
+      action: () => navigate('/friends'),
+      tag: '一起练习',
+      color: 'bg-[#edf1fc] text-[#6a7bb1]',
+    },
+  ];
 
   return (
-    <div className="p-4 md:p-6 max-w-2xl mx-auto">
-      {/* Header - Neo-Brutalism Style */}
-      <MotionDiv
-        initial={{ opacity: 0, y: -20 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="mb-8"
-      >
-        <div className="bg-white border-3 border-dark rounded-2xl shadow-neo p-6 relative overflow-hidden">
-          {/* Decorative elements */}
-          <div className="absolute -top-4 -right-4 w-16 h-16 bg-accent rounded-full border-3 border-dark opacity-50" />
-          <div className="absolute -bottom-2 -left-2 w-12 h-12 bg-primary rounded-full border-3 border-dark opacity-30" />
-          
-          <div className="relative z-10">
-            <div className="flex items-center gap-3 mb-2">
-              <div className="p-2 bg-accent rounded-xl border-3 border-dark shadow-neo-sm">
-                <Trophy className="w-6 h-6 text-white" />
-              </div>
-              <h1 className="text-2xl md:text-3xl font-black text-dark">竞技场</h1>
-            </div>
-            <p className="text-slate-500 font-bold">挑战自我，与全服玩家一较高下 🏆</p>
-          </div>
+    <div className="mx-auto max-w-5xl px-4 pb-28 pt-7 text-[#201e39] sm:px-7 sm:pt-10">
+      <div className="mb-7 flex items-center gap-2 text-xs font-bold tracking-[0.16em] text-[#6845e6]">
+        <Trophy size={17} /> MELODY CHALLENGE
+      </div>
+      <header className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">竞技场</h1>
+          <p className="mt-3 max-w-xl text-sm leading-7 text-[#77738b]">
+            把平时的练习带进一次小挑战，听见自己的进步。
+          </p>
         </div>
-      </MotionDiv>
-
-      {/* Daily Challenge */}
-      <MotionDiv
-        initial={{ opacity: 0, y: 20, rotate: -1 }}
-        animate={{ opacity: 1, y: 0, rotate: 0 }}
-      >
-        <Card className="!p-0 overflow-hidden mb-6 !border-accent relative">
-          <div className="bg-gradient-to-r from-accent to-orange-400 p-5 text-white border-b-3 border-dark">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="p-2 bg-white/20 rounded-lg border border-white/30">
-                  <Calendar className="w-6 h-6" />
-                </div>
-                <span className="font-black text-xl tracking-wide">每日挑战</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="bg-black/20 px-4 py-1.5 rounded-full text-sm font-bold border border-white/10 backdrop-blur-sm">
-                  {new Date().toLocaleDateString('zh-CN', { weekday: 'long' })}
+        <span className="flex shrink-0 items-center gap-2 text-xs text-[#77738b]">
+          <Check size={15} className="text-emerald-600" /> 游客也能体验每日挑战
+        </span>
+      </header>
+      <section className="relative mb-8 overflow-hidden rounded-[28px] bg-[#201e39] px-6 py-7 text-white sm:px-9 sm:py-9">
+        <div className="pointer-events-none absolute -right-16 -top-24 h-72 w-72 rounded-full bg-[#6845e6]/30 blur-3xl" />
+        <div className="relative">
+          <div className="mb-7 flex items-center justify-between gap-3">
+            <span className="flex items-center gap-2 text-xs font-semibold tracking-wider text-[#c5b9ee]">
+              <CalendarDays size={16} /> 每日挑战
+            </span>
+            <span className="rounded-full bg-white/10 px-3 py-1.5 text-xs text-[#d6d0e8]">
+              {new Date().toLocaleDateString('zh-CN', { weekday: 'long' })}
+            </span>
+          </div>
+          <div className="flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <div className="mb-3 flex items-center gap-3">
+                <span className="rounded-xl bg-white/10 p-2.5 text-[#b6edda]">
+                  <daily.icon size={24} strokeWidth={1.8} />
                 </span>
-                <MotionDiv
-                  animate={{ scale: [1, 1.1, 1], rotate: [0, 5, -5, 0] }}
-                  transition={{ duration: 2, repeat: Infinity }}
-                  className="bg-white/20 backdrop-blur-sm text-white p-2 rounded-xl border border-white/30 shadow-sm"
-                >
-                  <Flame className="w-5 h-5" />
-                </MotionDiv>
+                <h2 className="text-2xl font-semibold sm:text-3xl">{daily.type}</h2>
               </div>
+              <p className="text-sm leading-7 text-[#c7c3d6]">{daily.description}</p>
+              <p className="mt-4 text-xs text-[#b6edda]">
+                {isGuest
+                  ? '登录后可保存成绩，领取每日首次完成的50 XP'
+                  : '每日首次完成 +50 XP，同一天可反复练习'}
+              </p>
             </div>
+            <button
+              onClick={() => navigate('/daily-challenge')}
+              className="inline-flex shrink-0 items-center justify-center gap-3 self-start rounded-xl bg-[#b6edda] px-6 py-3.5 text-sm font-bold text-[#201e39] transition hover:bg-[#cbf6e5] focus-visible:ring-4 focus-visible:ring-[#6845e6] sm:self-center"
+            >
+              开始挑战 <ArrowRight size={17} />
+            </button>
           </div>
-          
-          <div className="p-6">
-            <div className="flex items-center gap-5">
-              <MotionDiv 
-                whileHover={{ rotate: 10, scale: 1.05 }}
-                className="w-24 h-24 rounded-2xl bg-accent/10 flex items-center justify-center text-5xl border-3 border-dark shadow-neo-sm shrink-0"
+          <div className="mt-7 flex flex-wrap gap-2 border-t border-white/10 pt-5" aria-label="一周挑战轮换">
+            {['日', '一', '二', '三', '四', '五', '六'].map((label, index) => (
+              <span
+                key={label}
+                title={dailyModes[index].type}
+                className={`rounded-lg px-2.5 py-1.5 text-[11px] ${index === day ? 'bg-[#6845e6] font-semibold text-white' : 'bg-white/5 text-[#9991af]'}`}
               >
-                {dailyChallenge.icon}
-              </MotionDiv>
-              <div className="flex-1 min-w-0">
-                <h3 className="font-black text-2xl text-dark truncate">{dailyChallenge.type}</h3>
-                <p className="text-slate-500 font-bold mt-2 text-lg">{dailyChallenge.desc}</p>
-              </div>
-            </div>
-            
-            <div className="mt-6">
-              <Button 
-                className="w-full py-4 text-lg shadow-neo hover:shadow-neo-lg transition-all active:translate-y-1 active:shadow-none"
-                onClick={() => handleGuestAction('daily')}
-              >
-                <Zap className="w-6 h-6 mr-2" />
-                开始挑战
-              </Button>
-            </div>
-            
-            {/* Rewards Preview */}
-            <div className="mt-5 pt-5 border-t-3 border-slate-100 flex items-center justify-between">
-              <span className="text-slate-500 font-bold flex items-center gap-2">
-                <Trophy className="w-4 h-4" />
-                每日首次完成奖励
+                周{label}
+                {index === day ? ' · 今天' : ''}
               </span>
-              <div className="flex items-center gap-3">
-                <span className="font-black text-primary bg-primary/10 px-3 py-1 rounded-full border-2 border-primary/30">+50 XP</span>
-
-              </div>
-            </div>
-          </div>
-        </Card>
-      </MotionDiv>
-
-      {/* Leaderboard Entry */}
-      <MotionDiv
-        initial={{ opacity: 0, x: -20 }}
-        animate={{ opacity: 1, x: 0 }}
-        transition={{ delay: 0.1 }}
-        whileHover={{ scale: 1.02, x: 4 }}
-        whileTap={{ scale: 0.98 }}
-      >
-        <Card 
-          className="!p-5 flex items-center gap-4 cursor-pointer hover:shadow-neo-lg transition-all mb-4"
-          onClick={() => handleGuestAction('leaderboard')}
-        >
-          <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-yellow-400 to-orange-500 flex items-center justify-center border-3 border-dark shadow-neo-sm">
-            <Crown className="w-7 h-7 text-white" />
-          </div>
-          <div className="flex-1">
-            <h3 className="font-black text-xl text-dark">排行榜</h3>
-            <p className="text-sm text-slate-500 font-bold">查看全服玩家排名</p>
-          </div>
-          <div className="p-2 bg-slate-100 rounded-xl border-2 border-dark">
-            <ChevronRight className="w-5 h-5 text-dark" />
-          </div>
-        </Card>
-      </MotionDiv>
-
-      {/* League Entry */}
-      <MotionDiv
-        initial={{ opacity: 0, x: -20 }}
-        animate={{ opacity: 1, x: 0 }}
-        transition={{ delay: 0.2 }}
-        whileHover={{ scale: 1.02, x: 4 }}
-        whileTap={{ scale: 0.98 }}
-        className="mb-4"
-      >
-        <Card 
-          className="!p-5 cursor-pointer hover:shadow-neo-lg transition-all"
-          onClick={() => navigate('/league')}
-        >
-          <div className="flex items-center gap-4">
-            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-purple-400 to-indigo-600 flex items-center justify-center border-3 border-dark shadow-neo-sm">
-              <Medal className="w-7 h-7 text-white" />
-            </div>
-            <div className="flex-1">
-              <h3 className="font-black text-xl text-dark flex items-center gap-2">
-                成长等级
-                <span className="text-xs bg-secondary text-white px-2 py-1 rounded-full font-bold">NEW</span>
-              </h3>
-              <p className="text-sm text-slate-500 font-bold">累计XP晋级，查看全服排名</p>
-            </div>
-            <div className="p-2 bg-slate-100 rounded-xl border-2 border-dark">
-              <ChevronRight className="w-5 h-5 text-dark" />
-            </div>
-          </div>
-          
-          {/* League Tiers Preview */}
-          <div className="mt-5 flex justify-center gap-3">
-            {['🥉', '🥈', '🥇', '💎', '👑', '🏆'].map((icon, i) => (
-              <MotionDiv 
-                key={i}
-                initial={{ scale: 0 }}
-                animate={{ scale: 1 }}
-                transition={{ delay: 0.3 + i * 0.05 }}
-                whileHover={{ scale: 1.1, rotate: 5 }}
-                className="w-12 h-12 rounded-xl bg-white flex items-center justify-center text-xl border-2 border-dark shadow-neo-sm"
-              >
-                {icon}
-              </MotionDiv>
             ))}
           </div>
-        </Card>
-      </MotionDiv>
-
-      {/* Friend PK */}
-      <MotionDiv
-        initial={{ opacity: 0, x: -20 }}
-        animate={{ opacity: 1, x: 0 }}
-        transition={{ delay: 0.3 }}
-        whileHover={{ scale: 1.02, x: 4 }}
-        whileTap={{ scale: 0.98 }}
-      >
-        <Card 
-          className="!p-5 cursor-pointer hover:shadow-neo-lg transition-all"
-          onClick={() => navigate('/friends')}
-        >
-          <div className="flex items-center gap-4">
-            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-pink-400 to-rose-500 flex items-center justify-center border-3 border-dark shadow-neo-sm">
-              <Users className="w-7 h-7 text-white" />
+        </div>
+      </section>
+      <div className="mb-4 flex items-center justify-between">
+        <h2 className="text-base font-semibold">看看成长，也和朋友切磋</h2>
+        <span className="text-xs text-[#9993aa]">按自己的节奏</span>
+      </div>
+      <div className="grid gap-4 md:grid-cols-3">
+        {entries.map((entry) => (
+          <button
+            key={entry.title}
+            onClick={entry.action}
+            className="group flex min-h-[245px] flex-col rounded-[24px] border border-[#e8e5ef] bg-white p-6 text-left transition hover:-translate-y-1 hover:border-[#c5b8ef] hover:shadow-[0_12px_30px_-18px_#6845e650] focus-visible:ring-2 focus-visible:ring-[#6845e6]"
+          >
+            <div className="mb-6 flex w-full items-center justify-between">
+              <span className={`flex h-12 w-12 items-center justify-center rounded-2xl ${entry.color}`}>
+                <entry.icon size={23} strokeWidth={1.8} />
+              </span>
+              <span className="text-[11px] font-medium text-[#aaa2b9]">{entry.tag}</span>
             </div>
-            <div className="flex-1">
-              <h3 className="font-black text-xl text-dark flex items-center gap-2">
-                好友PK
-                <span className="text-xs bg-secondary text-white px-2 py-1 rounded-full font-bold">NEW</span>
-              </h3>
-              <p className="text-sm text-slate-500 font-bold">添加好友，互相挑战</p>
-            </div>
-            <div className="p-2 bg-slate-100 rounded-xl border-2 border-dark">
-              <ChevronRight className="w-5 h-5 text-dark" />
-            </div>
-          </div>
-        </Card>
-      </MotionDiv>
-
-      {/* Leaderboard Modal */}
+            <h3 className="text-xl font-semibold">{entry.title}</h3>
+            <p className="mt-3 text-sm font-medium text-[#77718c]">{entry.description}</p>
+            <p className="mt-2 flex-1 text-xs leading-6 text-[#9a92aa]">{entry.detail}</p>
+            <span className="mt-5 flex items-center gap-2 text-xs font-semibold text-[#6845e6]">
+              {isGuest ? '登录后查看' : '进入查看'}
+              <ArrowRight size={15} className="transition group-hover:translate-x-1" />
+            </span>
+          </button>
+        ))}
+      </div>
       <Leaderboard isOpen={showLeaderboard} onClose={() => setShowLeaderboard(false)} />
-      
-      {/* 游客登录引导 */}
-      <LoginPrompt
-        isOpen={showLoginPrompt}
-        onClose={() => setShowLoginPrompt(false)}
-        trigger={loginTrigger}
-      />
+      <LoginPrompt isOpen={showLoginPrompt} onClose={() => setShowLoginPrompt(false)} trigger="leaderboard" />
     </div>
   );
 };

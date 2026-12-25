@@ -1,4 +1,4 @@
-import { useRef, useEffect, useCallback, useSyncExternalStore } from 'react';
+import { useRef, useEffect, useCallback, useSyncExternalStore, useState } from 'react';
 
 // Singleton AudioContext
 let globalAudioContext: AudioContext | null = null;
@@ -16,29 +16,17 @@ let audioActivated = false;
 
 const activateAudioOnUserInteraction = () => {
   if (audioActivated) return;
-  
-  const ctx = getAudioContext();
-  
-  // 尝试恢复 AudioContext
-  if (ctx.state === 'suspended') {
-    ctx.resume().then(() => {
-      console.log('[Audio] AudioContext resumed successfully');
-      audioActivated = true;
-    }).catch(err => {
-      console.warn('[Audio] Failed to resume AudioContext:', err);
-    });
-  } else {
-    audioActivated = true;
-  }
-  
-  // 播放静音音频来"解锁" iOS 音频
-  const silentBuffer = ctx.createBuffer(1, 1, 22050);
-  const source = ctx.createBufferSource();
-  source.buffer = silentBuffer;
-  source.connect(ctx.destination);
-  source.start(0);
-  
-  console.log('[Audio] Audio activation triggered');
+  try {
+    const ctx = getAudioContext();
+    if (ctx.state === 'suspended') {
+      void ctx.resume().then(() => { audioActivated = ctx.state === 'running'; }).catch(() => {});
+    } else audioActivated = ctx.state === 'running';
+    const source = ctx.createBufferSource();
+    source.buffer = ctx.createBuffer(1, 1, 22050);
+    source.connect(ctx.destination);
+    source.onended = () => source.disconnect();
+    source.start(0);
+  } catch { /* The player reports an actionable error when playback is requested. */ }
 };
 
 // 在页面首次用户交互时激活音频
@@ -130,36 +118,44 @@ const midiToNoteName = (midi: number): string => {
 const SOUNDFONT_BASE = 'https://cdn.jsdelivr.net/gh/gleitz/midi-js-soundfonts@gh-pages/FluidR3_GM/';
 
 // Load a sample for a given MIDI note and instrument
-const loadInstrumentSample = async (midi: number, instrument: InstrumentId = currentInstrument): Promise<AudioBuffer | null> => {
-  const cacheKey = `${instrument}:${midi}`;
-  
-  // Check cache first
-  if (audioBufferCache.has(cacheKey)) {
-    return audioBufferCache.get(cacheKey)!;
-  }
+export const AUDIO_SAMPLE_TIMEOUT_MS = 900;
+const pendingSamples = new Map<string, Promise<AudioBuffer | null>>();
+const unavailableUntil = new Map<string, number>();
 
-  // Clamp to valid range
-  const clampedMidi = Math.max(21, Math.min(108, midi)); // A0 to C8
-  const noteName = midiToNoteName(clampedMidi);
-  const url = `${SOUNDFONT_BASE}${instrument}-mp3/${noteName}.mp3`;
-
-  try {
-    const ctx = getAudioContext();
-    const response = await fetch(url);
-    if (!response.ok) {
-      console.warn(`Failed to load ${instrument} sample for ${noteName}`);
-      return null;
-    }
-    const arrayBuffer = await response.arrayBuffer();
-    const audioBuffer = await ctx.decodeAudioData(arrayBuffer);
-    
-    // Cache the loaded buffer
-    audioBufferCache.set(cacheKey, audioBuffer);
-    return audioBuffer;
-  } catch (error) {
-    console.warn(`Error loading ${instrument} sample for ${noteName}:`, error);
-    return null;
-  }
+const loadInstrumentSample = (midi: number, instrument: InstrumentId = currentInstrument): Promise<AudioBuffer | null> => {
+  const clampedMidi = Math.max(21, Math.min(108, midi));
+  const key = `${instrument}:${clampedMidi}`;
+  const cached = audioBufferCache.get(key);
+  if (cached) { audioBufferCache.delete(key); audioBufferCache.set(key, cached); return Promise.resolve(cached); }
+  const pending = pendingSamples.get(key);
+  if (pending) return pending;
+  if ((unavailableUntil.get(key) ?? 0) > Date.now()) return Promise.resolve(null);
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout>;
+  const deadline = new Promise<null>((resolve) => {
+    timer = setTimeout(() => { controller.abort(); resolve(null); }, AUDIO_SAMPLE_TIMEOUT_MS);
+  });
+  const request = (async () => {
+    try {
+      const ctx = getAudioContext();
+      const response = await fetch(`${SOUNDFONT_BASE}${instrument}-mp3/${midiToNoteName(clampedMidi)}.mp3`, { signal: controller.signal });
+      if (!response.ok) return null;
+      const buffer = await ctx.decodeAudioData(await response.arrayBuffer());
+      if (controller.signal.aborted) return null;
+      audioBufferCache.set(key, buffer);
+      if (audioBufferCache.size > 96) audioBufferCache.delete(audioBufferCache.keys().next().value!);
+      return buffer;
+    } catch { return null; }
+  })();
+  const shared = Promise.race([request, deadline]).then((buffer) => {
+    if (!buffer) unavailableUntil.set(key, Date.now() + 20_000);
+    return buffer;
+  }).finally(() => {
+    clearTimeout(timer);
+    pendingSamples.delete(key);
+  });
+  pendingSamples.set(key, shared);
+  return shared;
 };
 
 // Preload common notes for an instrument with progress callback
@@ -208,119 +204,106 @@ interface ActiveNote {
 export const useAudioPlayer = () => {
   const activeNotes = useRef(new Set<ActiveNote>());
   const playback = useRef(0);
-  
-  // Always ready after initial module load (preloading is async but non-blocking)
-  const isReady = true;
+  const pendingCount = useRef(0);
+  const mounted = useRef(true);
+  const [isReady, setIsReady] = useState(() => typeof window !== 'undefined' && !!(window.AudioContext || (window as any).webkitAudioContext));
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const stopCurrentNote = useCallback(() => {
-    playback.current++;
+    playback.current += 1;
+    pendingCount.current = 0;
     for (const { source, gainNode } of activeNotes.current) {
-      try {
-        // Fade out quickly to avoid clicks
-        const ctx = getAudioContext();
-        gainNode.gain.setValueAtTime(gainNode.gain.value, ctx.currentTime);
-        gainNode.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.05);
-        setTimeout(() => {
-          try {
-            source.stop();
-            source.disconnect();
-            gainNode.disconnect();
-          } catch {
-            // Ignore
-          }
-        }, 60);
-      } catch {
-        // Ignore errors
-      }
+      try { source.stop(); } catch { /* An already-ended source is safe to discard. */ }
+      source.disconnect();
+      gainNode.disconnect();
     }
     activeNotes.current.clear();
+    if (mounted.current) setIsLoading(false);
   }, []);
 
-  const playNote = useCallback(async (frequency: number, duration: number = 1.5, _type?: OscillatorType, instrument?: InstrumentId, layer = false) => {
-    if (!Number.isFinite(frequency) || frequency <= 0) return;
-    // Simultaneous chord voices share a generation. A new exercise or explicit
-    // stop invalidates pending sample loads as well as already playing notes.
+  // Resolves only after a voice has started. Stopped or superseded requests never start late.
+  const playNote = useCallback(async (frequency: number, duration = 1.5, _type?: OscillatorType, instrument?: InstrumentId, layer = false): Promise<boolean> => {
+    if (!Number.isFinite(frequency) || frequency <= 0 || !mounted.current) return false;
     if (!layer) stopCurrentNote();
     const session = playback.current;
-
-    const ctx = getAudioContext();
-    
-    // Resume if suspended (iOS requirement)
-    if (ctx.state === 'suspended') {
-      try {
-        await ctx.resume();
-        console.log('[Audio] Context resumed in playNote');
-      } catch (err) {
-        console.warn('[Audio] Failed to resume context:', err);
+    pendingCount.current += 1;
+    setIsLoading(true);
+    setError(null);
+    setNotice(null);
+    let resumeTimer: ReturnType<typeof setTimeout> | undefined;
+    let attempted: ActiveNote | null = null;
+    try {
+      const ctx = getAudioContext();
+      if (ctx.state === 'suspended') {
+        await Promise.race([
+          ctx.resume(),
+          new Promise<never>((_, reject) => {
+            resumeTimer = setTimeout(() => reject(new Error('Audio activation timed out')), 1200);
+          }),
+        ]);
       }
-    }
-    
-    if (session !== playback.current) return;
-    // 额外的 iOS 激活尝试
-    if (!audioActivated) {
-      activateAudioOnUserInteraction();
-    }
-
-    // Convert frequency to MIDI note number
-    const midi = Math.round(12 * Math.log2(frequency / 440) + 69);
-    
-    // Try to load the instrument sample (use passed instrument or current global setting)
-    const buffer = await loadInstrumentSample(midi, instrument || currentInstrument);
-    
-    if (session !== playback.current) return;
-    const track = (source: AudioScheduledSourceNode, gainNode: GainNode) => {
-      const note = { source, gainNode };
+      if (session !== playback.current || !mounted.current) return false;
+      if (ctx.state !== 'running') throw new Error('Audio is not running');
+      setIsReady(true);
+      audioActivated = true;
+      const midi = Math.round(12 * Math.log2(frequency / 440) + 69);
+      const buffer = await loadInstrumentSample(midi, instrument || currentInstrument);
+      if (session !== playback.current || !mounted.current) return false;
+      if (ctx.state !== 'running') throw new Error('Audio stopped while loading');
+      const gainNode = ctx.createGain();
+      const voice = buffer ? ctx.createBufferSource() : ctx.createOscillator();
+      const length = Math.max(0.08, Math.min(duration, 15));
+      if (buffer) (voice as AudioBufferSourceNode).buffer = buffer;
+      else {
+        const oscillator = voice as OscillatorNode;
+        oscillator.type = 'sine';
+        oscillator.frequency.setValueAtTime(frequency, ctx.currentTime);
+        setNotice('器乐音色暂未加载，已切换基础音。训练和计时照常进行。');
+      }
+      voice.connect(gainNode);
+      gainNode.connect(ctx.destination);
+      gainNode.gain.setValueAtTime(buffer ? 1 : 0.35, ctx.currentTime);
+      gainNode.gain.setValueAtTime(buffer ? 1 : 0.35, ctx.currentTime + Math.max(0, length - 0.3));
+      gainNode.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + length);
+      const note = { source: voice, gainNode };
+      attempted = note;
       activeNotes.current.add(note);
-      source.onended = () => {
+      voice.onended = () => {
         activeNotes.current.delete(note);
-        source.disconnect();
+        voice.disconnect();
         gainNode.disconnect();
       };
-    };
-    if (!buffer) {
-      // Fallback to simple sine wave if sample fails to load
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(frequency, ctx.currentTime);
-      gain.gain.setValueAtTime(1.5, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      track(osc, gain);
-      osc.start();
-      osc.stop(ctx.currentTime + duration);
-      return;
+      voice.start(0);
+      voice.stop(ctx.currentTime + length + 0.05);
+      attempted = null;
+      return true;
+    } catch {
+      if (attempted) {
+        activeNotes.current.delete(attempted);
+        try { attempted.source.stop(); } catch { /* A source may not have started. */ }
+        attempted.source.disconnect();
+        attempted.gainNode.disconnect();
+      }
+      if (mounted.current && session === playback.current) {
+        setError('暂时无法播放声音，请检查静音设置，然后点击重新播放。');
+        setIsReady(false);
+      }
+      return false;
+    } finally {
+      if (resumeTimer) clearTimeout(resumeTimer);
+      if (mounted.current && session === playback.current) {
+        pendingCount.current = Math.max(0, pendingCount.current - 1);
+        setIsLoading(pendingCount.current > 0);
+      }
     }
-
-    // Play the sampled note
-    const source = ctx.createBufferSource();
-    const gainNode = ctx.createGain();
-    
-    source.buffer = buffer;
-    source.connect(gainNode);
-    gainNode.connect(ctx.destination);
-    
-    // Set initial volume (increased for better audibility)
-    const volume = 2.0;
-    gainNode.gain.setValueAtTime(volume, ctx.currentTime);
-    
-    // Natural decay - let the sample play, then fade out
-    const fadeOutStart = ctx.currentTime + Math.max(0, duration - 0.3);
-    gainNode.gain.setValueAtTime(volume, fadeOutStart);
-    gainNode.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
-    
-    track(source, gainNode);
-    source.start(0);
-    source.stop(ctx.currentTime + duration + 0.1);
   }, [stopCurrentNote]);
 
-  // Cleanup on unmount
   useEffect(() => {
-    return () => {
-      stopCurrentNote();
-    };
+    mounted.current = true;
+    return () => { mounted.current = false; stopCurrentNote(); };
   }, [stopCurrentNote]);
 
-  return { playNote, stopCurrentNote, isReady };
+  return { playNote, stopCurrentNote, isReady, isLoading, error, notice };
 };

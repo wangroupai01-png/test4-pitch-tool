@@ -18,7 +18,9 @@ vi.mock('../../hooks/usePitchDetector', () => ({
     error: mocks.error,
   }),
 }));
-vi.mock('../../hooks/useAudioPlayer', () => ({ useAudioPlayer: () => ({ playNote: mocks.play, stopCurrentNote: mocks.stopNote }) }));
+vi.mock('../../hooks/useAudioPlayer', () => ({
+  useAudioPlayer: () => ({ playNote: mocks.play, stopCurrentNote: mocks.stopNote }),
+}));
 vi.mock('../../components/game/PitchVisualizer', () => ({ PitchVisualizer: () => <div>音高显示</div> }));
 import { LessonSingingExercise } from './LessonSingingExercise';
 const advance = async (time: number) =>
@@ -29,7 +31,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   mocks.start.mockReset().mockResolvedValue(true);
   mocks.stop.mockReset();
-  mocks.play.mockReset();
+  mocks.play.mockReset().mockResolvedValue(true);
   mocks.pitch = null;
   mocks.error = null;
 });
@@ -69,7 +71,7 @@ describe('singing exercises', () => {
     mocks.pitch = { midi: 64, cents: 0 };
     view.rerender(<LessonSingingExercise question={question} onComplete={done} />);
     await advance(1500);
-    expect(screen.getByText('非常棒！音准达标')).toBeInTheDocument();
+    expect(screen.getByText('每个音都已达标')).toBeInTheDocument();
     expect(screen.getByText('第 2/2 个音')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '继续' }));
     fireEvent.click(screen.getByRole('button', { name: '继续' }));
@@ -85,7 +87,7 @@ describe('singing exercises', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: '开始跟唱' }));
     await advance(6500);
-    expect(screen.getByText('本题音准还未达标，可以再唱一次')).toBeInTheDocument();
+    expect(screen.getByText('看看哪个音还需要调整')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '继续' }));
     expect(done).toHaveBeenCalledExactlyOnceWith(false);
   });
@@ -112,5 +114,39 @@ describe('singing exercises', () => {
     expect(screen.queryByText(/正在录音/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '开始跟唱' })).toBeInTheDocument();
     expect(mocks.stop).toHaveBeenCalled();
+  });
+});
+
+describe('targeted practice', () => {
+  it('rehearses just the failed note and preserves the other note result', async () => {
+    const question = adaptQuestion({ type: 'sing_sequence', notes: [60, 64], tolerance: 30 }, true);
+    const done = vi.fn();
+    mocks.pitch = { midi: 60, cents: 0 };
+    const view = render(<LessonSingingExercise question={question} onComplete={done} />);
+    fireEvent.click(screen.getByRole('button', { name: '开始跟唱' }));
+    await advance(8300);
+    expect(screen.getByText(/整体偏低约 400 音分/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '单独练第 2 个音' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '单独练第 2 个音' }));
+    mocks.pitch = { midi: 64, cents: 0 };
+    view.rerender(<LessonSingingExercise question={question} onComplete={done} />);
+    await advance(6000);
+    expect(screen.getByText('每个音都已达标')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '继续' }));
+    expect(done).toHaveBeenCalledExactlyOnceWith(true);
+  });
+  it('does not start scoring when the demonstration fails to play', async () => {
+    mocks.play.mockResolvedValue(false);
+    const done = vi.fn();
+    render(
+      <LessonSingingExercise
+        question={adaptQuestion({ type: 'hold', targetMidi: 60 }, true)}
+        onComplete={done}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '开始跟唱' }));
+    await advance(10000);
+    expect(screen.getByRole('alert')).toHaveTextContent('示范音暂时无法播放');
+    expect(done).not.toHaveBeenCalled();
   });
 });

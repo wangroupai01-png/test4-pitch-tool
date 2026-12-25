@@ -23,12 +23,12 @@ const PROMPT_CONFIG = {
   lessons: {
     icon: Star,
     iconBg: 'bg-primary',
-    title: '太棒了！你已经完成了 {count} 节课',
+    title: '已完成 {count} 节练习',
     subtitle: '登录后可以：',
     benefits: [
-      { icon: Cloud, text: '云端同步，换设备也不丢进度' },
-      { icon: Trophy, text: '参与排行榜，和全服玩家比拼' },
-      { icon: Zap, text: '解锁成就系统，获得专属徽章' },
+      { icon: Cloud, text: '登录后完成的课程可保存到账号' },
+      { icon: Trophy, text: '听音与哼唱最高分可参与排行' },
+      { icon: Zap, text: '按账号记录经验与已获得的成就' },
     ],
   },
   review: {
@@ -37,9 +37,9 @@ const PROMPT_CONFIG = {
     title: '智能复习系统',
     subtitle: '登录后开启：',
     benefits: [
-      { icon: BookOpen, text: '基于遗忘曲线的智能复习' },
-      { icon: Star, text: '精准定位薄弱知识点' },
-      { icon: Zap, text: '提升学习效率 200%' },
+      { icon: BookOpen, text: '按课程表现安排复习' },
+      { icon: Star, text: '回看需要再练的题目' },
+      { icon: Zap, text: '在练习中逐步巩固听辨方法' },
     ],
   },
   friends: {
@@ -50,7 +50,7 @@ const PROMPT_CONFIG = {
     benefits: [
       { icon: Users, text: '添加好友，互相学习' },
       { icon: Trophy, text: '好友PK，看看谁更强' },
-      { icon: Star, text: '分享成就，一起进步' },
+      { icon: Star, text: '查看对局成绩，继续练习' },
     ],
   },
   leaderboard: {
@@ -60,19 +60,19 @@ const PROMPT_CONFIG = {
     subtitle: '登录后可以：',
     benefits: [
       { icon: Trophy, text: '查看你的全服排名' },
-      { icon: Star, text: '冲击每日/每周榜首' },
-      { icon: Zap, text: '获得排名奖励' },
+      { icon: Star, text: '听音与哼唱分别展示最好成绩' },
+      { icon: Zap, text: '排名用于交流，不额外发放奖励' },
     ],
   },
   daily: {
     icon: Zap,
     iconBg: 'bg-accent',
     title: '每日挑战',
-    subtitle: '登录后参与：',
+    subtitle: '游客可体验，登录后可：',
     benefits: [
-      { icon: Zap, text: '每日限定挑战任务' },
-      { icon: Trophy, text: '排名前10%获额外奖励' },
-      { icon: Star, text: '连续参与解锁成就' },
+      { icon: Zap, text: '保存登录后完成的挑战成绩' },
+      { icon: Trophy, text: '每天首次完成领取50 XP' },
+      { icon: Star, text: '同一天可重练，不重复领取XP' },
     ],
   },
 };
@@ -84,10 +84,10 @@ export const LoginPrompt: React.FC<LoginPromptProps> = ({
   trigger = 'lessons',
 }) => {
   const [showAuthModal, setShowAuthModal] = useState(false);
-  
+
   const config = PROMPT_CONFIG[trigger];
   const IconComponent = config.icon;
-  
+
   // 替换标题中的变量
   const title = config.title.replace('{count}', String(completedLessons));
 
@@ -120,16 +120,17 @@ export const LoginPrompt: React.FC<LoginPromptProps> = ({
               animate={{ scale: 1, opacity: 1, y: 0 }}
               exit={{ scale: 0.9, opacity: 0, y: 20 }}
               onClick={(e: React.MouseEvent) => e.stopPropagation()}
-              className="bg-white border-3 border-dark rounded-2xl shadow-neo p-6 w-full max-w-md relative overflow-hidden"
+              className="bg-white border-3 border-dark rounded-2xl shadow-neo p-6 w-full max-w-md max-h-[90vh] relative overflow-y-auto"
             >
               {/* 装饰元素 */}
               <div className="absolute -top-10 -right-10 w-32 h-32 bg-primary/10 rounded-full" />
               <div className="absolute -bottom-8 -left-8 w-24 h-24 bg-secondary/10 rounded-full" />
-              
+
               {/* 关闭按钮 */}
               <button
                 onClick={handleLater}
-                className="absolute top-4 right-4 p-2 hover:bg-slate-100 rounded-full transition-colors z-10"
+                aria-label="关闭登录提示"
+                className="absolute top-4 right-4 p-2 hover:bg-slate-100 rounded-full transition-colors z-20"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -182,7 +183,7 @@ export const LoginPrompt: React.FC<LoginPromptProps> = ({
 
                 {/* 底部提示 */}
                 <p className="text-xs text-slate-400 text-center mt-4">
-                  💡 游客数据存储在本地，清除浏览器数据后会丢失
+                  登录时会尝试合并本机的听音与哼唱最高分。游客课程与XP不自动迁移。30天进度按游客和账号分别保存在本机，清除站点数据会丢失。
                 </p>
               </div>
             </MotionDiv>
@@ -218,13 +219,13 @@ export const incrementGuestCompletedLessons = (): number => {
 // 检查是否应该显示登录提示（每2课提示一次，但每天最多提示2次）
 export const shouldShowLoginPrompt = (): boolean => {
   const completedLessons = getGuestCompletedLessons();
-  
+
   // 至少完成2课才提示
   if (completedLessons < 2) return false;
-  
+
   // 每2课提示一次（2, 4, 6...）
   if (completedLessons % 2 !== 0) return false;
-  
+
   // 检查今天是否已经提示过2次
   const lastPrompt = localStorage.getItem(LAST_PROMPT_KEY);
   if (lastPrompt) {
@@ -239,7 +240,7 @@ export const shouldShowLoginPrompt = (): boolean => {
       localStorage.setItem('login_prompt_count_today', '0');
     }
   }
-  
+
   return true;
 };
 

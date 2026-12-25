@@ -207,11 +207,12 @@ export const Review = () => {
         <div className="p-4 max-w-2xl mx-auto">
           <Card className="!p-8 text-center">
             <Brain className="w-16 h-16 mx-auto mb-4 text-slate-300" />
-            <h2 className="text-xl font-black text-dark mb-2">登录后开启智能复习</h2>
+            <h2 className="text-xl font-black text-dark mb-2">先练错音，登录后可定期复习</h2>
             <p className="text-slate-500 font-medium mb-6">
-              复习系统会根据你的学习情况，智能安排复习计划
+              错音本记录了你在此浏览器答错的题。登录后，复习中心会根据课程进度安排复习。
             </p>
-            <Button onClick={() => setShowLoginPrompt(true)}>
+            <Button onClick={() => navigate('/notebook')}>打开错音本</Button>
+            <Button variant="ghost" onClick={() => setShowLoginPrompt(true)}>
               去登录
             </Button>
           </Card>

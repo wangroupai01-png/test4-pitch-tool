@@ -35,12 +35,14 @@ export const Achievements = () => {
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let stale = false;
+    const controller=new AbortController();
+    const timer=window.setTimeout(()=>controller.abort(),9000);
     setLoading(true);
     setFailed(false);
     const load = async () => {
       const [all, earned] = await Promise.all([
-        supabase.from('achievements').select('*').order('condition_type').order('condition_value'),
-        user ? supabase.from('user_achievements').select('achievement_id, unlocked_at').eq('user_id', user.id)
+        supabase.from('achievements').select('*').order('condition_type').order('condition_value').abortSignal(controller.signal),
+        user ? supabase.from('user_achievements').select('achievement_id, unlocked_at').eq('user_id', user.id).abortSignal(controller.signal)
           : Promise.resolve({ data: [], error: null }),
       ]);
       if (all.error || earned.error) throw all.error || earned.error;
@@ -50,8 +52,8 @@ export const Achievements = () => {
       setUnlockedAchievements(new Set((earned.data || []).map((row: UserAchievement) => row.achievement_id)));
     };
     void load().catch(() => { if (!stale) setFailed(true); })
-      .finally(() => { if (!stale) setLoading(false); });
-    return () => { stale = true; };
+      .finally(() => { clearTimeout(timer); if (!stale) setLoading(false); });
+    return () => { stale = true; clearTimeout(timer); controller.abort(); };
   }, [user, attempt]);
 
   const getCategoryLabel = (conditionType: string) => {
@@ -81,8 +83,10 @@ export const Achievements = () => {
         <MotionDiv
           animate={{ rotate: 360 }}
           transition={{ duration: 1, repeat: Infinity, ease: 'linear' }}
+          aria-hidden="true"
           className="w-12 h-12 border-4 border-primary border-t-transparent rounded-full"
         />
+        <p className="ml-4" role="status">正在加载成就…</p>
       </div>
     );
   }
