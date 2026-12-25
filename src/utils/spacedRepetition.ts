@@ -1,3 +1,4 @@
+import { calendarDaysBetween } from './localDate';
 /**
  * SM-2 间隔重复算法实现
  * 基于 SuperMemo 2 算法，用于智能复习调度
@@ -106,15 +107,8 @@ export function getReviewStatus(nextReviewDate: Date): {
   color: string;
   daysUntil: number;
 } {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  
-  const reviewDate = new Date(nextReviewDate);
-  reviewDate.setHours(0, 0, 0, 0);
-  
-  const diffTime = reviewDate.getTime() - today.getTime();
-  const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-  
+  const diffDays = calendarDaysBetween(new Date(), nextReviewDate);
+
   if (diffDays < 0) {
     return {
       status: 'overdue',
@@ -151,14 +145,8 @@ export function getReviewStatus(nextReviewDate: Date): {
  * 优先级越高的越应该先复习
  */
 export function getReviewPriority(item: ReviewItem): number {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  
-  const reviewDate = new Date(item.nextReviewDate);
-  reviewDate.setHours(0, 0, 0, 0);
-  
-  const diffDays = Math.ceil((reviewDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-  
+  const diffDays = calendarDaysBetween(new Date(), item.nextReviewDate);
+
   // 过期的优先级最高，已过期越久优先级越高
   if (diffDays < 0) {
     return 1000 + Math.abs(diffDays);

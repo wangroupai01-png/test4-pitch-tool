@@ -5,18 +5,11 @@ import { ArrowLeft, TrendingUp, Target, Music, Award, AlertTriangle, Calendar } 
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { useUserStore } from '../store/useUserStore';
+import { calculateStats, type Abilities as AbilityData } from '../utils/learningStats';
+import { parseLocalDate } from '../utils/localDate';
 import { supabase } from '../lib/supabase';
 
 const MotionDiv = motion.div as any;
-
-// 能力维度
-interface AbilityData {
-  pitch: number;      // 音高识别
-  interval: number;   // 音程辨别
-  rhythm: number;     // 节奏感(预留)
-  speed: number;      // 反应速度
-  stability: number;  // 音准稳定性
-}
 
 // 进步数据
 interface ProgressData {
@@ -32,235 +25,61 @@ interface NoteStatData {
   totalCount: number;
 }
 
-// 薄弱点数据
-interface WeaknessData {
-  type: 'note' | 'interval' | 'skill';
-  name: string;
-  correctRate: number;
-  suggestion: string;
-}
-
 // 历史趋势数据
 interface TrendData {
   date: string;
   score: number;
 }
 
-// 音符名称映射
-const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-
-const getMidiNoteName = (midi: number): string => {
-  const noteIndex = midi % 12;
-  const octave = Math.floor(midi / 12) - 1;
-  return `${NOTE_NAMES[noteIndex]}${octave}`;
-};
-
 export const Stats = () => {
   const navigate = useNavigate();
   const { user, isGuest } = useUserStore();
-  const [abilities, setAbilities] = useState<AbilityData>({
-    pitch: 0,
-    interval: 0,
-    rhythm: 0,
-    speed: 0,
-    stability: 0,
-  });
-  const [weeklyProgress, setWeeklyProgress] = useState<ProgressData[]>([]);
-  const [noteStats, setNoteStats] = useState<NoteStatData[]>([]);
-  const [weaknesses, setWeaknesses] = useState<WeaknessData[]>([]);
-  const [trendData, setTrendData] = useState<TrendData[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [request, setRequest] = useState(0);
   const [activeTab, setActiveTab] = useState<'overview' | 'notes' | 'trends'>('overview');
+  const [stats, setStats] = useState(() => calculateStats([], [], [], []));
 
   useEffect(() => {
-    loadStats();
-  }, [user]);
-
-  const loadStats = async () => {
-    if (isGuest || !user) {
+    if (!user || isGuest) {
       setLoading(false);
       return;
     }
+    let stale = false;
+    setLoading(true);
+    setFailed(false);
+    const load = async () => {
+      const start = new Date();
+      start.setDate(start.getDate() - 6);
+      start.setHours(0, 0, 0, 0);
+      const [progress, lessons, answers, logs] = await Promise.all([
+        supabase.from('user_lesson_progress').select('lesson_id,best_score,completed_at').eq('user_id', user.id),
+        supabase.from('lessons').select('id,skill_id'),
+        supabase.from('user_question_stats').select('target_value,question_type,attempts,correct').eq('user_id', user.id),
+        supabase.from('xp_logs').select('xp_amount,created_at').eq('user_id', user.id).gte('created_at', start.toISOString()),
+      ]);
+      if (stale) return;
+      if ([progress, lessons, answers, logs].some(r => r.error)) throw new Error('统计加载失败');
+      setStats(calculateStats(progress.data ?? [], lessons.data ?? [], answers.data ?? [], logs.data ?? []));
+    };
+    void load().catch(() => { if (!stale) setFailed(true); }).finally(() => { if (!stale) setLoading(false); });
+    return () => { stale = true; };
+  }, [user, isGuest, request]);
 
-    try {
-      // 1. 计算能力值 - 从技能完成情况和答题正确率
-
-      // 获取技能完成进度
-      const { data: skillProgress } = await supabase
-        .from('user_skill_progress')
-        .select('skill_id, status')
-        .eq('user_id', user.id);
-
-      // 获取课程完成情况和星级
-      const { data: lessonProgress } = await supabase
-        .from('user_lesson_progress')
-        .select('lesson_id, stars, best_score, completed_at')
-        .eq('user_id', user.id);
-
-      // 计算各维度能力值 (0-100)
-      const pitchSkills = ['single_note', 'single_note_2', 'pitch_basic', 'pitch_advanced'];
-      const intervalSkills = ['interval_basic', 'interval_advanced', 'complex_intervals'];
-      const speedSkills = ['speed_identify'];
-
-      const calculateSkillScore = (skillIds: string[]) => {
-        if (!skillProgress) return 0;
-        const completed = skillProgress.filter(
-          p => skillIds.includes(p.skill_id) && p.status === 'completed'
-        ).length;
-        return Math.min(100, (completed / skillIds.length) * 100);
-      };
-
-      // 计算平均星级作为稳定性
-      const avgStars = lessonProgress && lessonProgress.length > 0
-        ? lessonProgress.reduce((sum, l) => sum + (l.stars || 0), 0) / lessonProgress.length
-        : 0;
-
-      const pitchScore = calculateSkillScore(pitchSkills);
-      const intervalScore = calculateSkillScore(intervalSkills);
-      const speedScore = calculateSkillScore(speedSkills);
-      const stabilityScore = (avgStars / 3) * 100;
-
-      setAbilities({
-        pitch: pitchScore,
-        interval: intervalScore,
-        rhythm: 20, // 预留，暂时给基础分
-        speed: speedScore,
-        stability: stabilityScore,
-      });
-
-      // 2. 生成音符热力图数据 (基于课程完成情况模拟)
-      const noteStatsData: NoteStatData[] = [];
-      // C3 到 C6 的常用音域
-      for (let midi = 48; midi <= 84; midi++) {
-        const noteName = getMidiNoteName(midi);
-        // 根据课程完成情况模拟正确率
-        const baseRate = lessonProgress && lessonProgress.length > 0 
-          ? Math.min(100, avgStars * 25 + Math.random() * 20) 
-          : Math.random() * 40;
-        noteStatsData.push({
-          midi,
-          noteName,
-          correctRate: Math.round(baseRate),
-          totalCount: Math.floor(Math.random() * 50) + (lessonProgress?.length || 0) * 2,
-        });
-      }
-      setNoteStats(noteStatsData);
-
-      // 3. 分析薄弱点
-      const weaknessData: WeaknessData[] = [];
-      
-      // 基于技能完成情况分析
-      if (pitchScore < 50) {
-        weaknessData.push({
-          type: 'skill',
-          name: '单音识别',
-          correctRate: pitchScore,
-          suggestion: '建议从【单音识别 I】开始练习，熟悉中央C附近的音符',
-        });
-      }
-      if (intervalScore < 50) {
-        weaknessData.push({
-          type: 'skill',
-          name: '音程辨别',
-          correctRate: intervalScore,
-          suggestion: '建议学习【音程基础】，先掌握大三度、纯五度等常见音程',
-        });
-      }
-      if (speedScore < 50) {
-        weaknessData.push({
-          type: 'skill',
-          name: '反应速度',
-          correctRate: speedScore,
-          suggestion: '尝试【快速识音】练习，逐步缩短反应时间',
-        });
-      }
-      if (stabilityScore < 50) {
-        weaknessData.push({
-          type: 'skill',
-          name: '音准稳定性',
-          correctRate: stabilityScore,
-          suggestion: '在【哼唱闯关】中多练习，保持音高稳定',
-        });
-      }
-      
-      // 如果没有明显薄弱点，添加鼓励
-      if (weaknessData.length === 0) {
-        weaknessData.push({
-          type: 'skill',
-          name: '各项均衡',
-          correctRate: 80,
-          suggestion: '你的各项能力都不错！尝试挑战更高难度的课程',
-        });
-      }
-      
-      setWeaknesses(weaknessData);
-
-      // 4. 获取最近7天的XP进度
-      const sevenDaysAgo = new Date();
-      sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
-
-      const { data: recentLessons } = await supabase
-        .from('user_lesson_progress')
-        .select('completed_at, best_score')
-        .eq('user_id', user.id)
-        .gte('completed_at', sevenDaysAgo.toISOString())
-        .order('completed_at');
-
-      // 按日期分组统计
-      const dailyXp: Record<string, number> = {};
-      const today = new Date();
-      for (let i = 6; i >= 0; i--) {
-        const date = new Date(today);
-        date.setDate(date.getDate() - i);
-        const dateStr = date.toISOString().split('T')[0];
-        dailyXp[dateStr] = 0;
-      }
-
-      if (recentLessons) {
-        recentLessons.forEach(lesson => {
-          if (lesson.completed_at) {
-            const dateStr = lesson.completed_at.split('T')[0];
-            if (dailyXp[dateStr] !== undefined) {
-              dailyXp[dateStr] += (lesson.best_score || 0) * 10;
-            }
-          }
-        });
-      }
-
-      setWeeklyProgress(
-        Object.entries(dailyXp).map(([date, xp]) => ({ date, xp }))
-      );
-
-      // 5. 生成30天趋势数据
-      const trendDataArr: TrendData[] = [];
-      const overallScore = Math.round((pitchScore + intervalScore + 20 + speedScore + stabilityScore) / 5);
-      for (let i = 29; i >= 0; i--) {
-        const date = new Date();
-        date.setDate(date.getDate() - i);
-        // 模拟逐渐提升的趋势
-        const dayScore = Math.max(0, Math.min(100, overallScore - (i * 0.5) + (Math.random() * 10 - 5)));
-        trendDataArr.push({
-          date: date.toISOString().split('T')[0],
-          score: Math.round(dayScore),
-        });
-      }
-      setTrendData(trendDataArr);
-
-    } catch (err) {
-      console.error('Error loading stats:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const { abilities, notes: noteStats, weekly: weeklyProgress, trend: trendData, overall: overallScore } = stats;
+  const weaknesses = noteStats.filter(note => note.totalCount >= 3 && note.correctRate < 70)
+    .sort((a, b) => a.correctRate - b.correctRate).slice(0, 5)
+    .map(note => ({ name: note.noteName, correctRate: note.correctRate,
+      suggestion: '已练习 ' + note.totalCount + ' 次，可在自由练习中选择这个音作为目标。' }));
 
   // 雷达图SVG
   const RadarChart = ({ data }: { data: AbilityData }) => {
     const dimensions = [
       { key: 'pitch', label: '音高识别', icon: '🎵' },
       { key: 'interval', label: '音程辨别', icon: '🎼' },
-      { key: 'rhythm', label: '节奏感', icon: '🥁' },
-      { key: 'speed', label: '反应速度', icon: '⚡' },
-      { key: 'stability', label: '音准稳定', icon: '🎯' },
+      { key: 'chord', label: '和弦辨别', icon: '🎹' },
+      { key: 'speed', label: '快速识音', icon: '⚡' },
+      { key: 'singing', label: '视唱练习', icon: '🎯' },
     ];
 
     const centerX = 150;
@@ -315,7 +134,7 @@ export const Stats = () => {
     // 生成数据多边形
     const dataPoints = dimensions.map((dim, i) => {
       const value = data[dim.key as keyof AbilityData];
-      const point = getPoint(i, value);
+      const point = getPoint(i, value ?? 0);
       return `${point.x},${point.y}`;
     }).join(' ');
 
@@ -340,7 +159,7 @@ export const Stats = () => {
             textAnchor="middle"
             className="text-xs font-black fill-primary"
           >
-            {Math.round(value)}%
+            {value == null ? '未测' : Math.round(value) + '%'}
           </text>
         </g>
       );
@@ -358,7 +177,7 @@ export const Stats = () => {
         />
         {dimensions.map((dim, i) => {
           const value = data[dim.key as keyof AbilityData];
-          const point = getPoint(i, value);
+          const point = getPoint(i, value ?? 0);
           return (
             <circle
               key={dim.key}
@@ -378,16 +197,16 @@ export const Stats = () => {
 
   // 柱状图
   const BarChart = ({ data }: { data: ProgressData[] }) => {
-    const maxXp = Math.max(...data.map(d => d.xp), 100);
+    const maxXp = Math.max(...data.map(d => d.xp), 1);
 
     return (
-      <div className="flex items-end justify-between gap-2 h-40">
+      <div className="flex items-end justify-between gap-1 h-40">
         {data.map((d, i) => {
           const height = maxXp > 0 ? (d.xp / maxXp) * 100 : 0;
-          const dayName = new Date(d.date).toLocaleDateString('zh-CN', { weekday: 'short' });
+          const dayName = parseLocalDate(d.date).toLocaleDateString('zh-CN', { weekday: 'short' });
           
           return (
-            <div key={d.date} className="flex-1 flex flex-col items-center gap-1">
+            <div key={d.date} className="flex-1 flex flex-col justify-end h-full items-center gap-1">
               <span className="text-xs font-bold text-primary">{d.xp > 0 ? d.xp : ''}</span>
               <MotionDiv
                 initial={{ height: 0 }}
@@ -398,7 +217,7 @@ export const Stats = () => {
                 }`}
                 style={{ minHeight: d.xp > 0 ? '8px' : '4px' }}
               />
-              <span className="text-xs font-bold text-slate-500">{dayName}</span>
+              <span className="text-xs whitespace-nowrap font-bold text-slate-500">{dayName}</span>
             </div>
           );
         })}
@@ -413,8 +232,7 @@ export const Stats = () => {
       if (rate >= 80) return 'bg-green-500';
       if (rate >= 60) return 'bg-yellow-500';
       if (rate >= 40) return 'bg-orange-500';
-      if (rate >= 20) return 'bg-red-400';
-      return 'bg-slate-300';
+      return 'bg-red-400';
     };
 
     // 按八度分组 (C3-B3, C4-B4, C5-B5...)
@@ -428,7 +246,7 @@ export const Stats = () => {
     return (
       <div className="space-y-4">
         {/* 图例 */}
-        <div className="flex items-center justify-center gap-4 text-xs">
+        <div className="flex items-center justify-center gap-2 flex-wrap text-xs">
           <div className="flex items-center gap-1">
             <div className="w-4 h-4 bg-green-500 rounded border border-dark" />
             <span>≥80%</span>
@@ -451,7 +269,7 @@ export const Stats = () => {
         {Object.entries(octaves).sort(([a], [b]) => Number(a) - Number(b)).map(([octave, notes]) => (
           <div key={octave} className="flex items-center gap-2">
             <span className="text-xs font-bold text-slate-400 w-8">C{octave}</span>
-            <div className="flex gap-1 flex-1">
+            <div className="flex flex-wrap gap-1 flex-1">
               {notes.map(note => {
                 const isBlackKey = note.noteName.includes('#');
                 return (
@@ -460,14 +278,15 @@ export const Stats = () => {
                     whileHover={{ scale: 1.2, zIndex: 10 }}
                     className={`
                       relative group cursor-pointer
-                      ${isBlackKey ? 'w-4 h-8' : 'w-6 h-10'}
+                      ${isBlackKey ? 'w-5 h-8' : 'w-6 h-10'}
                       ${getColor(note.correctRate)}
                       rounded border-2 border-dark
                     `}
+                    tabIndex={0} aria-label={note.noteName + '，正确率' + note.correctRate + '%，练习' + note.totalCount + '次'}
                     title={`${note.noteName}: ${note.correctRate}%`}
                   >
                     {/* Tooltip */}
-                    <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover:block z-20">
+                    <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover:block group-focus:block z-20">
                       <div className="bg-dark text-white text-xs px-2 py-1 rounded whitespace-nowrap">
                         {note.noteName}: {note.correctRate}%
                         <br />
@@ -486,7 +305,8 @@ export const Stats = () => {
 
   // 30天趋势折线图
   const TrendChart = ({ data }: { data: TrendData[] }) => {
-    if (data.length === 0) return null;
+    if (data.length === 0) return <p>近 30 天还没有完成课程。</p>;
+    if (data.length === 1) return <p>{data[0].date} · 平均 {data[0].score} 分。再完成一天课程即可查看变化。</p>;
 
     const maxScore = 100;
     const minScore = 0;
@@ -570,8 +390,8 @@ export const Stats = () => {
             />
           </svg>
           <div className="flex justify-between text-xs font-bold text-slate-400 mt-2">
-            <span>30天前</span>
-            <span>今天</span>
+            <span>{data[0].date}</span>
+            <span>{data[data.length - 1].date}</span>
           </div>
         </div>
       </div>
@@ -604,9 +424,12 @@ export const Stats = () => {
     );
   }
 
-  // 计算综合能力值
-  const overallScore = Math.round(
-    (abilities.pitch + abilities.interval + abilities.rhythm + abilities.speed + abilities.stability) / 5
+  if (failed) return (
+    <div role="alert" className="p-6 max-w-md mx-auto text-center">
+      <p className="mb-4">统计暂时无法加载，请检查网络后重试。</p>
+      <Button className="mx-auto" onClick={() => setRequest(value => value + 1)}>重试</Button>
+      <Button variant="ghost" className="mx-auto" onClick={() => navigate('/profile')}>返回个人中心</Button>
+    </div>
   );
 
   return (
@@ -622,7 +445,7 @@ export const Stats = () => {
       </header>
 
       {/* 标签页切换 */}
-      <div className="flex gap-2 mb-6 overflow-x-auto">
+      <div className="grid grid-cols-[0.8fr_1.25fr_1fr] sm:flex gap-2 mb-6">
         {[
           { id: 'overview', label: '总览', icon: Target },
           { id: 'notes', label: '音符热力图', icon: Music },
@@ -632,9 +455,10 @@ export const Stats = () => {
             key={tab.id}
             variant={activeTab === tab.id ? 'primary' : 'outline'}
             onClick={() => setActiveTab(tab.id as typeof activeTab)}
-            className="flex items-center gap-2 whitespace-nowrap"
+            aria-pressed={activeTab === tab.id}
+            className="max-sm:!px-1 max-sm:!text-sm whitespace-nowrap"
           >
-            <tab.icon className="w-4 h-4" />
+            <tab.icon aria-hidden="true" className="hidden sm:block w-4 h-4" />
             {tab.label}
           </Button>
         ))}
@@ -646,10 +470,10 @@ export const Stats = () => {
         animate={{ opacity: 1, y: 0 }}
       >
         <Card className="!p-6 mb-6 text-center bg-gradient-to-br from-primary/10 to-secondary/10">
-          <p className="text-sm font-bold text-slate-500 mb-2">综合能力评分</p>
-          <div className="text-6xl font-black text-primary mb-2">{overallScore}</div>
+          <p className="text-sm font-bold text-slate-500 mb-2">已完成课程 · 最高分均值</p>
+          <div className="text-6xl font-black text-primary mb-2">{overallScore ?? '—'}</div>
           <div className="inline-block px-4 py-1 rounded-full bg-white border-2 border-dark font-bold">
-            {overallScore >= 80 ? '🏆 音乐大师' :
+            {overallScore == null ? '完成课程后查看评分' : overallScore >= 80 ? '🏆 音乐大师' :
              overallScore >= 60 ? '⭐ 进阶学习者' :
              overallScore >= 40 ? '🎵 初级学员' : '🌱 音乐新手'}
           </div>
@@ -670,7 +494,9 @@ export const Stats = () => {
                 <Target className="w-5 h-5 text-primary" />
                 能力雷达图
               </h2>
-              <RadarChart data={abilities} />
+              {overallScore == null ? <p className="text-slate-500">完成课程后，这里会显示各类课程的平均分。</p> :
+              <RadarChart data={abilities} />}
+              <p className="text-sm text-slate-500 mt-2">各项为该类已完成课程最高分的均值，未测项不计入评分。</p>
             </Card>
           </MotionDiv>
 
@@ -689,19 +515,19 @@ export const Stats = () => {
                 {[
                   { label: '音高识别', value: abilities.pitch, icon: '🎵', color: 'bg-primary' },
                   { label: '音程辨别', value: abilities.interval, icon: '🎼', color: 'bg-secondary' },
-                  { label: '节奏感', value: abilities.rhythm, icon: '🥁', color: 'bg-accent' },
-                  { label: '反应速度', value: abilities.speed, icon: '⚡', color: 'bg-yellow-500' },
-              { label: '音准稳定', value: abilities.stability, icon: '🎯', color: 'bg-green-500' },
+                  { label: '和弦辨别', value: abilities.chord, icon: '🎹', color: 'bg-accent' },
+                  { label: '快速识音', value: abilities.speed, icon: '⚡', color: 'bg-yellow-500' },
+              { label: '视唱练习', value: abilities.singing, icon: '🎯', color: 'bg-green-500' },
             ].map(item => (
               <div key={item.label}>
                 <div className="flex justify-between mb-1">
                   <span className="font-bold">{item.icon} {item.label}</span>
-                  <span className="font-black text-primary">{Math.round(item.value)}%</span>
+                  <span className="font-black text-primary">{item.value == null ? '未测' : Math.round(item.value) + '%'}</span>
                 </div>
                 <div className="h-3 bg-slate-200 rounded-full overflow-hidden border-2 border-dark">
                   <MotionDiv
                     initial={{ width: 0 }}
-                    animate={{ width: `${item.value}%` }}
+                    animate={{ width: `${item.value ?? 0}%` }}
                     transition={{ duration: 0.5 }}
                     className={`h-full ${item.color}`}
                   />
@@ -721,11 +547,11 @@ export const Stats = () => {
             <Card className="!p-6 mb-6">
               <h2 className="text-lg font-black mb-4 flex items-center gap-2">
                 <TrendingUp className="w-5 h-5 text-green-500" />
-                本周学习进度
+                近 7 天学习进度
               </h2>
               <BarChart data={weeklyProgress} />
               <p className="text-center text-sm text-slate-500 mt-4">
-                本周累计获得 <span className="font-black text-primary">
+                近 7 天累计获得 <span className="font-black text-primary">
                   {weeklyProgress.reduce((sum, d) => sum + d.xp, 0)}
                 </span> XP
               </p>
@@ -774,30 +600,33 @@ export const Stats = () => {
             <Card className="!p-6 bg-gradient-to-br from-accent/20 to-secondary/20">
               <h2 className="text-lg font-black mb-3">💡 学习建议</h2>
               <ul className="space-y-2 text-sm">
-                {abilities.pitch < 60 && (
+                {overallScore == null && <li>从单音识别开始，练习后再来查看建议。</li>}
+                {abilities.pitch != null && abilities.pitch < 60 && (
                   <li className="flex items-start gap-2">
                     <span className="shrink-0">🎵</span>
                     <span>建议多练习【单音识别】课程，提升音高感知能力</span>
                   </li>
                 )}
-                {abilities.interval < 60 && (
+                {abilities.interval != null && abilities.interval < 60 && (
                   <li className="flex items-start gap-2">
                     <span className="shrink-0">🎼</span>
                     <span>建议学习【音程基础】，理解不同音程的听感差异</span>
                   </li>
                 )}
-                {abilities.speed < 60 && (
+                {abilities.speed != null && abilities.speed < 60 && (
                   <li className="flex items-start gap-2">
                     <span className="shrink-0">⚡</span>
-                    <span>尝试【快速识音】课程，提升反应速度</span>
+                    <span>尝试【快速识音】课程，提升识音速度</span>
                   </li>
                 )}
-                {abilities.stability < 60 && (
+                {abilities.singing != null && abilities.singing < 60 && (
                   <li className="flex items-start gap-2">
                     <span className="shrink-0">🎯</span>
                     <span>在【哼唱闯关】中多练习，提高音准稳定性</span>
                   </li>
                 )}
+                {abilities.chord != null && abilities.chord < 60 && <li>从和弦入门开始，比较大三和弦与小三和弦。</li>}
+                {overallScore != null && overallScore < 60 && <li>先复习得分较低的课程，再尝试更难的练习。</li>}
                 {overallScore >= 60 && (
                   <li className="flex items-start gap-2">
                     <span className="shrink-0">🌟</span>
@@ -822,9 +651,9 @@ export const Stats = () => {
               音符正确率热力图
             </h2>
             <p className="text-sm text-slate-500 mb-4">
-              颜色越绿表示正确率越高，鼠标悬停查看详情
+              仅统计已记录的单音题，点击音符查看正确率和次数
             </p>
-            <NoteHeatmap data={noteStats} />
+            {noteStats.length ? <NoteHeatmap data={noteStats} /> : <p>还没有单音答题记录，先去练习单音识别吧。</p>}
           </Card>
 
           <Card className="!p-6">
@@ -868,19 +697,20 @@ export const Stats = () => {
           <Card className="!p-6 mb-6">
             <h2 className="text-lg font-black mb-4 flex items-center gap-2">
               <Calendar className="w-5 h-5 text-secondary" />
-              30天能力趋势
+              近 30 天课程成绩
             </h2>
+            <p className="text-sm text-slate-500 mb-4">按课程完成日期展示各学习日的最高分均值，只统计有记录的日期。</p>
             <TrendChart data={trendData} />
           </Card>
 
           <Card className="!p-6">
             <h2 className="text-lg font-black mb-4 flex items-center gap-2">
               <TrendingUp className="w-5 h-5 text-green-500" />
-              本周学习详情
+              近 7 天学习详情
             </h2>
             <BarChart data={weeklyProgress} />
             <p className="text-center text-sm text-slate-500 mt-4">
-              本周累计获得 <span className="font-black text-primary">
+              近 7 天累计获得 <span className="font-black text-primary">
                 {weeklyProgress.reduce((sum, d) => sum + d.xp, 0)}
               </span> XP
             </p>

@@ -1,3 +1,4 @@
+import { guestOnboardingFields } from '../utils/onboarding';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { supabase } from '../lib/supabase';
@@ -29,6 +30,9 @@ interface UserState {
   // Onboarding state
   onboardingCompleted: boolean;
   needsOnboarding: boolean;
+  onboardingSyncFailed: boolean;
+  recoveryUserId: string | null;
+  endRecovery: () => void;
   
   // Guest data (stored locally)
   guestData: {
@@ -58,6 +62,9 @@ export const useUserStore = create<UserState>()(
       user: null,
       profile: null,
       isLoading: true,
+      recoveryUserId: null,
+      endRecovery: () => set({ recoveryUserId: null }),
+      onboardingSyncFailed: false,
       isGuest: true,
       onboardingCompleted: false,
       needsOnboarding: false,
@@ -81,14 +88,14 @@ export const useUserStore = create<UserState>()(
               const profile = await fetchProfile(session.user.id);
               set({ user: session.user, profile, isGuest: false, isLoading: false });
             } else {
-              set({ user: null, profile: null, isGuest: true, isLoading: false });
+              set({ user: null, profile: null, isGuest: true, isLoading: false, onboardingSyncFailed: false });
             }
 
             if (!authSubscription) {
               const handleAuthChange = async (_event: AuthChangeEvent, nextSession: Session | null) => {
                 const nextUser = nextSession?.user ?? null;
                 if (!nextUser) {
-                  set({ user: null, profile: null, isGuest: true, isLoading: false });
+                  set({ user: null, profile: null, isGuest: true, isLoading: false, onboardingSyncFailed: false });
                   return;
                 }
 
@@ -166,24 +173,17 @@ export const useUserStore = create<UserState>()(
         }
         
         // Create profile
-        if (data.user) {
+        if (data.user && data.session) {
           await supabase.from('profiles').upsert({
             id: data.user.id,
             username,
           }, { onConflict: 'id' });
           
-          // 如果有 session，说明邮箱验证已禁用，直接设置用户状态
-          if (data.session) {
-            const profile = await fetchProfile(data.user.id);
-            
-            set({ 
-              user: data.user, 
-              profile: profile || null,
-              isGuest: false 
-            });
-            
-            return { error: null, autoLoggedIn: true };
-          }
+          const profile = await fetchProfile(data.user.id);
+          set({ user: data.user, profile: profile || null, isGuest: false });
+          await get().syncGuestDataToCloud();
+          await get().checkOnboardingStatus();
+          return { error: null, autoLoggedIn: true };
         }
         
         // 如果需要邮箱验证，返回相应提示
@@ -300,71 +300,45 @@ export const useUserStore = create<UserState>()(
         }
         
         try {
-          // 1. 先检查 user_onboarding 表
-          const { data: onboardingData } = await supabase
-            .from('user_onboarding')
-            .select('onboarding_completed')
-            .eq('user_id', user.id)
-            .maybeSingle();
-          
-          // 如果有引导记录，使用记录的状态
-          if (onboardingData !== null) {
-            const completed = onboardingData.onboarding_completed;
-            set({ onboardingCompleted: completed, needsOnboarding: !completed });
+          const { data, error } = await supabase.from('user_onboarding')
+            .select('onboarding_completed').eq('user_id', user.id).maybeSingle();
+          if (error) throw error;
+          if (get().user?.id !== user.id) return false;
+          if (data) {
+            const completed = !!data.onboarding_completed;
+            set({ onboardingCompleted: completed, needsOnboarding: !completed, onboardingSyncFailed: false });
             return !completed;
           }
-          
-          // 2. 没有数据库记录 - 检查多种情况
-          
-          // 2a. 检查是否为老用户（有学习进度）
-          const { count: lessonCount } = await supabase
-            .from('user_lesson_progress')
-            .select('*', { count: 'exact', head: true })
-            .eq('user_id', user.id);
-          
-          if (lessonCount && lessonCount > 0) {
-            // 老用户，自动创建引导完成记录
-            await supabase.from('user_onboarding').upsert({
-              user_id: user.id,
-              onboarding_completed: true,
-              ability_level: 'intermediate', // 老用户默认中级
-              onboarding_completed_at: new Date().toISOString(),
-            });
-            set({ onboardingCompleted: true, needsOnboarding: false });
-            return false;
+          const { count, error: progressError } = await supabase.from('user_lesson_progress')
+            .select('lesson_id', { count: 'exact', head: true }).eq('user_id', user.id);
+          if (progressError) throw progressError;
+          if (get().user?.id !== user.id) return false;
+          const guestCompleted = localStorage.getItem('onboarding_completed') === 'true';
+          if (!count && !guestCompleted) {
+            set({ onboardingCompleted: false, needsOnboarding: true, onboardingSyncFailed: false });
+            return true;
           }
-          
-          // 2b. 检查游客是否已做过引导（登录前以游客身份完成的）
-          const guestOnboardingCompleted = localStorage.getItem('onboarding_completed') === 'true';
-          if (guestOnboardingCompleted) {
-            // 游客已做过引导，同步到数据库，不需要再做
-            const guestAbilityLevel = localStorage.getItem('onboarding_ability_level') || 'beginner';
-            const guestAbilityScore = parseInt(localStorage.getItem('onboarding_ability_score') || '0', 10);
-            
-            await supabase.from('user_onboarding').upsert({
-              user_id: user.id,
-              onboarding_completed: true,
-              ability_level: guestAbilityLevel,
-              ability_test_score: guestAbilityScore,
-              onboarding_completed_at: new Date().toISOString(),
-            });
-            set({ onboardingCompleted: true, needsOnboarding: false });
-            return false;
+          const { error: saveError } = await supabase.from('user_onboarding').upsert({
+            user_id: user.id,
+            onboarding_completed: true,
+            onboarding_completed_at: new Date().toISOString(),
+            ...(guestCompleted ? guestOnboardingFields(localStorage) : { ability_level: 'intermediate' }),
+          }, { onConflict: 'user_id', ignoreDuplicates: true });
+          if (saveError) throw saveError;
+          if (get().user?.id === user.id) {
+            set({ onboardingCompleted: true, needsOnboarding: false, onboardingSyncFailed: false });
           }
-          
-          // 3. 真正的新用户（无数据库记录、无课程进度、游客未做引导）
-          set({ onboardingCompleted: false, needsOnboarding: true });
-          return true;
-        } catch (err) {
-          console.error('Failed to check onboarding:', err);
-          // 如果查询失败，默认不需要引导（避免阻塞用户）
-          set({ onboardingCompleted: true, needsOnboarding: false });
+          return false;
+        } catch {
+          if (get().user?.id === user.id) {
+            set({ onboardingSyncFailed: true, needsOnboarding: false });
+          }
           return false;
         }
       },
-      
+
       setOnboardingCompleted: () => {
-        set({ onboardingCompleted: true, needsOnboarding: false });
+        set({ onboardingCompleted: true, needsOnboarding: false, onboardingSyncFailed: false });
       },
     }),
     {
@@ -373,3 +347,19 @@ export const useUserStore = create<UserState>()(
     }
   )
 );
+
+
+// Subscribe synchronously so a recovery redirect cannot finish before React mounts.
+// A path or URL parameter alone must never enable the password update screen.
+const recovery = supabase.auth.onAuthStateChange((event, session) => {
+  if (event === 'PASSWORD_RECOVERY' && session) {
+    useUserStore.setState({ recoveryUserId: session.user.id });
+  } else if (event === 'SIGNED_OUT' || (event === 'SIGNED_IN' &&
+    session?.user.id !== useUserStore.getState().recoveryUserId)) {
+    useUserStore.getState().endRecovery();
+  }
+});
+if (import.meta.hot) import.meta.hot.dispose(() => {
+  recovery.data.subscription.unsubscribe();
+  authSubscription?.unsubscribe();
+});

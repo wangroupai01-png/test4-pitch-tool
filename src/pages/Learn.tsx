@@ -123,19 +123,14 @@ export const Learn = () => {
   const todayChallenge = CHALLENGE_DAYS[challengeDay - 1];
   const initialLoadDone = useRef(false);
 
-  // 加载待复习数量
+  const requestId = useRef(0);
   useEffect(() => {
-    const loadReviewCount = async () => {
-      if (user) {
-        const count = await getTodayReviewCount(user.id);
-        setReviewCount(count);
-      }
-    };
-    loadReviewCount();
-  }, [user]);
-
-  useEffect(() => {
-    loadSkillTree();
+    let stale = false;
+    setReviewCount(0);
+    if (user) void getTodayReviewCount(user.id).then(count => {
+      if (!stale) setReviewCount(count);
+    });
+    return () => { stale = true; };
   }, [user]);
 
   // 检查缓存是否有效
@@ -175,9 +170,11 @@ export const Learn = () => {
     savePersistentCache(globalCache);
   }, [user]);
 
-  const loadSkillTree = async (forceRefresh = false) => {
+  const loadSkillTree = useCallback(async (forceRefresh = false) => {
+    const request = ++requestId.current;
+    setLoadError(false);
     // 优先使用缓存（即使过期），先显示内容
-    const hasCacheData = globalCache && globalCache.skills.length > 0;
+    const hasCacheData = globalCache?.userId === (user?.id ?? null) && globalCache.skills.length > 0;
     
     if (hasCacheData && !initialLoadDone.current) {
       loadFromCache();
@@ -197,8 +194,9 @@ export const Learn = () => {
     }
     
     // 创建超时 Promise（15秒）
+    let timeout: ReturnType<typeof setTimeout>;
     const timeoutPromise = new Promise((_, reject) => {
-      setTimeout(() => reject(new Error('Request timeout')), 15000);
+      timeout = setTimeout(() => reject(new Error('Request timeout')), 15000);
     });
     
     try {
@@ -213,31 +211,21 @@ export const Learn = () => {
         timeoutPromise
       ]) as any;
 
-      if (skillsError) {
-        console.error('[Learn] Error loading skills:', skillsError);
-        // 如果有缓存，继续使用缓存
-        if (!hasCacheData) {
-          setSkills(FALLBACK_SKILLS);
-          setUsingFallback(true);
-          setLoading(false);
-          setIsRefreshing(false);
-        }
-        return;
-      }
-
-      setSkills(skillsData || []);
-      setUsingFallback(false);
+      if (request !== requestId.current) return;
+      if (skillsError) throw skillsError;
 
       // 加载课程数量（带超时）
       const lessonsPromise = supabase
         .from('lessons')
         .select('id, skill_id');
       
-      const { data: lessonsData } = await Promise.race([
+      const { data: lessonsData, error: lessonsError } = await Promise.race([
         lessonsPromise,
         timeoutPromise
       ]) as any;
 
+      if (request !== requestId.current) return;
+      if (lessonsError) throw lessonsError;
       const counts = new Map<string, { total: number; completed: number }>();
       lessonsData?.forEach((lesson: any) => {
         const current = counts.get(lesson.skill_id) || { total: 0, completed: 0 };
@@ -258,6 +246,7 @@ export const Learn = () => {
             timeoutPromise
           ]) as any;
 
+          if (progressResult.error || lessonProgressResult.error) throw progressResult.error || lessonProgressResult.error;
           progressResult.data?.forEach((p: any) => {
             progressMap.set(p.skill_id, p);
           });
@@ -277,8 +266,15 @@ export const Learn = () => {
               }
             });
           }
-        } catch {
-          console.warn('[Learn] Progress load timeout, using partial data');
+        } catch (error) {
+          if (hasCacheData) throw error;
+          if (request !== requestId.current) return;
+          setSkills(skillsData || []);
+          setLessonCounts(counts);
+          setSkillProgress(new Map());
+          setUsingFallback(false);
+          setLoadError(true);
+          return;
         }
       } else {
         // 访客模式：第一个技能解锁
@@ -287,6 +283,9 @@ export const Learn = () => {
         }
       }
 
+      if (request !== requestId.current) return;
+      setSkills(skillsData || []);
+      setUsingFallback(false);
       setLessonCounts(new Map(counts));
       setSkillProgress(progressMap);
 
@@ -294,18 +293,30 @@ export const Learn = () => {
       saveToCache(skillsData || [], counts, progressMap);
       initialLoadDone.current = true;
     } catch (err) {
-      console.error('[Learn] Error or timeout:', err);
-      // 如果没有缓存数据，显示错误状态
+      if (request !== requestId.current) return;
+      console.warn('[Learn] Unable to refresh lessons:', err);
+      setLoadError(true);
       if (!hasCacheData) {
-        setLoadError(true);
         setSkills(FALLBACK_SKILLS);
         setUsingFallback(true);
+        setLessonCounts(new Map());
+        setSkillProgress(new Map());
       }
     } finally {
-      setLoading(false);
-      setIsRefreshing(false);
+      clearTimeout(timeout);
+      if (request === requestId.current) {
+        setLoading(false);
+        setIsRefreshing(false);
+      }
     }
-  };
+  }, [user, loadFromCache, isCacheValid, saveToCache]);
+
+  const invalidateRequest = useCallback(() => { requestId.current++; }, []);
+  useEffect(() => {
+    initialLoadDone.current = false;
+    void loadSkillTree();
+    return invalidateRequest;
+  }, [loadSkillTree, invalidateRequest]);
 
   // 手动刷新
   const handleRefresh = () => {
@@ -433,7 +444,7 @@ export const Learn = () => {
               <MotionButton
                 whileHover={{ scale: 1.05, rotate: 180 }}
                 whileTap={{ scale: 0.95 }}
-                onClick={handleRefresh}
+                aria-label="刷新课程" onClick={handleRefresh}
                 disabled={isRefreshing}
                 className="p-2 bg-slate-100 rounded-xl border-2 border-dark hover:bg-slate-200 transition-colors disabled:opacity-50"
               >
@@ -512,9 +523,10 @@ export const Learn = () => {
       )}
 
       {/* Skill Tree */}
-      {usingFallback && (
+      {(usingFallback || loadError) && (
         <div role="status" className="mb-6 rounded-xl border-3 border-dark bg-amber-50 p-4 font-medium text-amber-900 shadow-neo-sm">
-          云端课程暂时无法连接。核心练习仍可正常使用，学习进度会在服务恢复后继续加载。
+          {usingFallback ? '云端课程暂时无法连接。核心练习仍可正常使用。' : '学习进度暂时无法刷新，当前显示的记录可能不完整。'}
+          <button className="ml-2 font-bold underline" disabled={isRefreshing} onClick={handleRefresh}>重试</button>
         </div>
       )}
       <div className="space-y-8">

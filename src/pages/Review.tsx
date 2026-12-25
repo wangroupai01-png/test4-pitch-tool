@@ -1,3 +1,4 @@
+import { parseLocalDate } from '../utils/localDate';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
@@ -50,122 +51,124 @@ export const Review = () => {
     totalMastered: 0,
   });
 
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    let stale = false;
+    setFailed(false);
+    setLoading(!!user);
+    setWeakPoints([]);
+    setReviewItems([]);
+    setStats({ todayCount: 0, overdueCount: 0, upcomingCount: 0, totalMastered: 0 });
+
+    const loadWeakPoints = async () => {
+      if (!user) return;
+      const points = await getWeakPoints(user.id, 5);
+      if (!stale) setWeakPoints(points);
+    };
+
+    const loadReviewSchedule = async () => {
+      if (!user) return;
+
+      try {
+        // 获取复习计划
+        const { data: scheduleData, error: scheduleError } = await supabase
+          .from('user_review_schedule')
+          .select(`
+            id,
+            lesson_id,
+            ease_factor,
+            interval_days,
+            repetitions,
+            next_review_date,
+            last_review_date,
+            total_reviews,
+            correct_count
+          `)
+          .eq('user_id', user.id)
+          .order('next_review_date');
+
+        if (scheduleError) throw scheduleError;
+        if (stale || !scheduleData?.length) return;
+
+        // 获取课程和技能信息
+        const lessonIds = scheduleData.map(s => s.lesson_id);
+        const { data: lessonsData, error: lessonError } = await supabase
+          .from('lessons')
+          .select('id, name, skill_id')
+          .in('id', lessonIds);
+
+        if (lessonError) throw lessonError;
+        const skillIds = [...new Set(lessonsData?.map(l => l.skill_id) || [])];
+        const { data: skillsData, error: skillError } = await supabase
+          .from('skills')
+          .select('id, name, icon')
+          .in('id', skillIds);
+
+        if (skillError) throw skillError;
+        if (stale) return;
+        const skillMap = new Map(skillsData?.map(s => [s.id, s]) || []);
+        const lessonMap = new Map(lessonsData?.map(l => [l.id, l]) || []);
+
+        // 组合数据
+        const items: ReviewItem[] = scheduleData.map(schedule => {
+          const lesson = lessonMap.get(schedule.lesson_id);
+          const skill = lesson ? skillMap.get(lesson.skill_id) : null;
+
+          return {
+            id: schedule.id,
+            lessonId: schedule.lesson_id,
+            lessonName: lesson?.name || '未知课程',
+            skillName: skill?.name || '未知技能',
+            skillIcon: skill?.icon || '📚',
+            easeFactor: schedule.ease_factor,
+            intervalDays: schedule.interval_days,
+            repetitions: schedule.repetitions,
+            nextReviewDate: parseLocalDate(schedule.next_review_date),
+            lastReviewDate: schedule.last_review_date ? parseLocalDate(schedule.last_review_date) : undefined,
+            totalReviews: schedule.total_reviews,
+            correctCount: schedule.correct_count,
+          };
+        });
+
+        // 按优先级排序
+        items.sort((a, b) => getReviewPriority(b as any) - getReviewPriority(a as any));
+
+        setReviewItems(items);
+
+        // 计算统计
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+
+        let todayCount = 0;
+        let overdueCount = 0;
+        let upcomingCount = 0;
+        let totalMastered = 0;
+
+        items.forEach(item => {
+          const status = getReviewStatus(item.nextReviewDate);
+          if (status.status === 'overdue') overdueCount++;
+          else if (status.status === 'today') todayCount++;
+          else if (status.status === 'upcoming') upcomingCount++;
+
+          // 间隔超过30天算作已掌握
+          if (item.intervalDays >= 30) totalMastered++;
+        });
+
+        setStats({ todayCount, overdueCount, upcomingCount, totalMastered });
+      } catch {
+        if (!stale) setFailed(true);
+      } finally {
+        if (!stale) setLoading(false);
+      }
+    };
+
     if (user) {
-      loadReviewSchedule();
-      loadWeakPoints();
-    } else {
-      setLoading(false);
+      void loadWeakPoints();
+      void loadReviewSchedule();
     }
-  }, [user]);
-
-  const loadWeakPoints = async () => {
-    if (!user) return;
-    const points = await getWeakPoints(user.id, 5);
-    setWeakPoints(points);
-  };
-
-  const loadReviewSchedule = async () => {
-    if (!user) return;
-
-    try {
-      // 获取复习计划
-      const { data: scheduleData, error: scheduleError } = await supabase
-        .from('user_review_schedule')
-        .select(`
-          id,
-          lesson_id,
-          ease_factor,
-          interval_days,
-          repetitions,
-          next_review_date,
-          last_review_date,
-          total_reviews,
-          correct_count
-        `)
-        .eq('user_id', user.id)
-        .order('next_review_date');
-
-      if (scheduleError) {
-        console.error('[Review] Error loading schedule:', scheduleError);
-        setLoading(false);
-        return;
-      }
-
-      if (!scheduleData || scheduleData.length === 0) {
-        setReviewItems([]);
-        setLoading(false);
-        return;
-      }
-
-      // 获取课程和技能信息
-      const lessonIds = scheduleData.map(s => s.lesson_id);
-      const { data: lessonsData } = await supabase
-        .from('lessons')
-        .select('id, name, skill_id')
-        .in('id', lessonIds);
-
-      const skillIds = [...new Set(lessonsData?.map(l => l.skill_id) || [])];
-      const { data: skillsData } = await supabase
-        .from('skills')
-        .select('id, name, icon')
-        .in('id', skillIds);
-
-      const skillMap = new Map(skillsData?.map(s => [s.id, s]) || []);
-      const lessonMap = new Map(lessonsData?.map(l => [l.id, l]) || []);
-
-      // 组合数据
-      const items: ReviewItem[] = scheduleData.map(schedule => {
-        const lesson = lessonMap.get(schedule.lesson_id);
-        const skill = lesson ? skillMap.get(lesson.skill_id) : null;
-
-        return {
-          id: schedule.id,
-          lessonId: schedule.lesson_id,
-          lessonName: lesson?.name || '未知课程',
-          skillName: skill?.name || '未知技能',
-          skillIcon: skill?.icon || '📚',
-          easeFactor: schedule.ease_factor,
-          intervalDays: schedule.interval_days,
-          repetitions: schedule.repetitions,
-          nextReviewDate: new Date(schedule.next_review_date),
-          lastReviewDate: schedule.last_review_date ? new Date(schedule.last_review_date) : undefined,
-          totalReviews: schedule.total_reviews,
-          correctCount: schedule.correct_count,
-        };
-      });
-
-      // 按优先级排序
-      items.sort((a, b) => getReviewPriority(b as any) - getReviewPriority(a as any));
-
-      setReviewItems(items);
-
-      // 计算统计
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-
-      let todayCount = 0;
-      let overdueCount = 0;
-      let upcomingCount = 0;
-      let totalMastered = 0;
-
-      items.forEach(item => {
-        const status = getReviewStatus(item.nextReviewDate);
-        if (status.status === 'overdue') overdueCount++;
-        else if (status.status === 'today') todayCount++;
-        else if (status.status === 'upcoming') upcomingCount++;
-
-        // 间隔超过30天算作已掌握
-        if (item.intervalDays >= 30) totalMastered++;
-      });
-
-      setStats({ todayCount, overdueCount, upcomingCount, totalMastered });
-    } catch (err) {
-      console.error('[Review] Error:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
+    return () => { stale = true; };
+  }, [user, attempt]);
 
   const handleStartReview = (lessonId: string) => {
     navigate(`/lesson/${lessonId}?mode=review`);
@@ -234,6 +237,14 @@ export const Review = () => {
       </div>
     );
   }
+
+  if (failed) return (
+    <div role="alert" className="p-6 max-w-md mx-auto text-center">
+      <p>暂时无法加载复习计划。</p>
+      <Button className="mt-4 mx-auto" onClick={() => setAttempt(n => n + 1)}>重试</Button>
+      <Button variant="ghost" className="mx-auto" onClick={() => navigate('/learn')}>返回学习中心</Button>
+    </div>
+  );
 
   const needsReviewItems = reviewItems.filter(item => {
     const status = getReviewStatus(item.nextReviewDate);

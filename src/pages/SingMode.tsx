@@ -18,7 +18,7 @@ import { ShareButton } from '../components/ui/ShareButton';
 
 const MotionDiv = motion.div as any;
 
-type GameState = 'intro' | 'playing' | 'success' | 'failed' | 'gameover';
+type GameState = 'intro' | 'playing' | 'transition' | 'success' | 'failed' | 'gameover';
 
 // 难度配置：随关卡递增
 const getDifficultyConfig = (level: number) => {
@@ -55,14 +55,18 @@ export const SingMode = () => {
 
   // 根据当前关卡获取难度配置
   const diffConfig = getDifficultyConfig(level);
-  const MIN_MIDI = diffConfig.minMidi;
-  const MAX_MIDI = diffConfig.maxMidi;
   const HOLD_DURATION_MS = diffConfig.holdDuration;
   const TOLERANCE = diffConfig.tolerance;
 
   const lastTimeRef = useRef<number>(0);
   const failTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const handleSuccessRef = useRef<() => void>(() => {});
+  const handleFailRef = useRef<() => void>(() => {});
+  const nextLevelRef = useRef<(nextLevel: number, note?: number) => void>(() => {});
+  const phaseRef = useRef<GameState>('intro');
+  const progressRef = useRef(0);
+  const currentRef = useRef({ score, level, lives });
+  currentRef.current = { score, level, lives };
   const FAIL_TIME_LIMIT = 15; // 15秒内未完成算失败
 
   // Load best score on mount
@@ -89,6 +93,11 @@ export const SingMode = () => {
   const saveScore = async (finalScore: number, finalLevel: number, countGame = false) => {
     if (isGuest) {
       if (countGame) updateGuestScore('sing', finalScore, finalLevel);
+      else useUserStore.setState((state) => ({ guestData: {
+        ...state.guestData,
+        singHighScore: Math.max(state.guestData.singHighScore, finalScore),
+        singBestLevel: Math.max(state.guestData.singBestLevel, finalLevel),
+      } }));
       if (finalScore > bestScore) {
         setBestScore(finalScore);
       }
@@ -103,14 +112,10 @@ export const SingMode = () => {
       return;
     }
 
-    // Skip saving if score is 0
-    if (finalScore === 0) {
-      console.log('[SingMode] Score is 0, skipping save');
-      return;
-    }
+    if (finalScore === 0 && !countGame) return;
 
     try {
-      const result = await settleGameScore('sing', finalScore, finalLevel, countGame);
+      const result = await settleGameScore('sing', finalScore, Math.max(1, finalLevel), countGame);
       setBestScore(result.bestScore);
       setBestLevel(result.bestLevel);
     } catch (err) {
@@ -118,201 +123,156 @@ export const SingMode = () => {
     }
   };
 
-  // 清除失败计时器
   const clearFailTimer = () => {
-    if (failTimerRef.current) {
-      clearInterval(failTimerRef.current);
-      failTimerRef.current = null;
-    }
+    if (failTimerRef.current) clearInterval(failTimerRef.current);
+    failTimerRef.current = null;
     setFailTimer(null);
   };
 
-  const nextLevel = () => {
-    clearFailTimer();
-    const note = getRandomNote(MIN_MIDI, MAX_MIDI);
-    setTargetMidi(note);
-    setGameState('playing');
-    setProgress(0);
-    
-    // 启动失败倒计时
-    setFailTimer(FAIL_TIME_LIMIT);
-    failTimerRef.current = setInterval(() => {
-      setFailTimer(prev => {
-        if (prev === null || prev <= 1) {
-          clearFailTimer();
-          handleFail();
-          return null;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    
-    // Play the target note so they know what it sounds like
-    schedule(() => {
-        playNote(getFrequency(note), 1.5, 'sine');
-    }, 500);
+  const changePhase = (phase: GameState) => {
+    phaseRef.current = phase;
+    setGameState(phase);
   };
 
-  // 失败处理
-  const handleFail = () => {
+  const nextLevel = (next: number, previousNote?: number) => {
     clearFailTimer();
-    const newLives = lives - 1;
-    setLives(newLives);
-    
-    if (newLives <= 0) {
-      // 游戏结束
-      setGameState('gameover');
+    clearScheduledWork();
+    const config = getDifficultyConfig(next);
+    const note = previousNote ?? getRandomNote(config.minMidi, config.maxMidi);
+    currentRef.current.level = next;
+    setLevel(next);
+    setTargetMidi(note);
+    changePhase('playing');
+    progressRef.current = 0;
+    lastTimeRef.current = 0;
+    setProgress(0);
+    setShowHint(false);
+    let remaining = FAIL_TIME_LIMIT;
+    setFailTimer(remaining);
+    failTimerRef.current = setInterval(() => {
+      remaining -= 1;
+      setFailTimer(remaining);
+      if (remaining <= 0) handleFailRef.current();
+    }, 1000);
+    schedule(() => { void playNote(getFrequency(note), 1.5, 'sine'); }, 500);
+  };
+  nextLevelRef.current = nextLevel;
+
+  const handleFail = () => {
+    if (phaseRef.current !== 'playing') return;
+    clearFailTimer();
+    clearScheduledWork();
+    const current = currentRef.current;
+    const remainingLives = current.lives - 1;
+    current.lives = remainingLives;
+    setLives(remainingLives);
+    progressRef.current = 0;
+    lastTimeRef.current = 0;
+    if (remainingLives <= 0) {
+      changePhase('gameover');
       stopListening();
-      void saveScore(score, level - 1, true);
+      void saveScore(current.score, Math.max(0, current.level - 1), true);
     } else {
-      // 还有生命，显示失败提示后继续
-      setGameState('failed');
-      schedule(() => {
-        nextLevel();
-      }, 1500);
+      changePhase('failed');
+      schedule(() => nextLevelRef.current(current.level), 1500);
     }
   };
+  handleFailRef.current = handleFail;
 
   const startGame = async () => {
+    if (isStarting) return;
     const started = await startListening();
     if (!started) return;
+    currentRef.current = { score: 0, level: 1, lives: 3 };
     setScore(0);
-    setLevel(1);
     setLives(3);
-    setItems({ skip: 3, hint: 3, retry: 3 }); // 重置道具
-    nextLevel();
+    setItems({ skip: 3, hint: 3, retry: 3 });
+    nextLevelRef.current(1);
   };
-  
+
   const restartGame = () => {
-    setGameState('intro');
-  };
-  
-  // 使用跳过道具
-  const useSkip = () => {
-    if (items.skip <= 0 || gameState !== 'playing') return;
-    
-    setItems(prev => ({ ...prev, skip: prev.skip - 1 }));
     clearFailTimer();
-    
-    // 不加分，直接进入下一关
-    const newLevel = level + 1;
-    setLevel(newLevel);
-    schedule(() => nextLevel(), 500);
+    clearScheduledWork();
+    changePhase('intro');
   };
-  
-  // 使用提示道具
+
+  const useSkip = () => {
+    if (items.skip <= 0 || phaseRef.current !== 'playing') return;
+    changePhase('transition');
+    setItems((previous) => ({ ...previous, skip: previous.skip - 1 }));
+    clearFailTimer();
+    clearScheduledWork();
+    const next = level + 1;
+    schedule(() => nextLevelRef.current(next), 500);
+  };
+
   const useHint = () => {
-    if (items.hint <= 0 || gameState !== 'playing' || !targetMidi) return;
-    
-    setItems(prev => ({ ...prev, hint: prev.hint - 1 }));
+    if (items.hint <= 0 || phaseRef.current !== 'playing' || targetMidi === null) return;
+    setItems((previous) => ({ ...previous, hint: previous.hint - 1 }));
     setShowHint(true);
-    
-    // 播放目标音3次
-    const freq = getFrequency(targetMidi);
-    playNote(freq, 0.8, 'sine');
-    schedule(() => playNote(freq, 0.8, 'sine'), 1000);
-    schedule(() => playNote(freq, 0.8, 'sine'), 2000);
+    const frequency = getFrequency(targetMidi);
+    void playNote(frequency, 0.8, 'sine');
+    schedule(() => { void playNote(frequency, 0.8, 'sine'); }, 1000);
+    schedule(() => { void playNote(frequency, 0.8, 'sine'); }, 2000);
     schedule(() => setShowHint(false), 3000);
   };
-  
-  // 使用重置道具
+
   const useRetry = () => {
-    if (items.retry <= 0 || gameState !== 'playing') return;
-    
-    setItems(prev => ({ ...prev, retry: prev.retry - 1 }));
+    if (items.retry <= 0 || phaseRef.current !== 'playing' || targetMidi === null) return;
+    changePhase('transition');
+    setItems((previous) => ({ ...previous, retry: previous.retry - 1 }));
     clearFailTimer();
+    clearScheduledWork();
+    progressRef.current = 0;
+    lastTimeRef.current = 0;
     setProgress(0);
-    
-    // 重新开始当前关卡，不扣命
-    schedule(() => {
-      setGameState('playing');
-      setProgress(0);
-      
-      // 启动新的失败倒计时
-      setFailTimer(FAIL_TIME_LIMIT);
-      failTimerRef.current = setInterval(() => {
-        setFailTimer(prev => {
-          if (prev === null || prev <= 1) {
-            clearFailTimer();
-            handleFail();
-            return null;
-          }
-          return prev - 1;
-        });
-      }, 1000);
-      
-      // 播放目标音
-      if (targetMidi) {
-        playNote(getFrequency(targetMidi), 1.5, 'sine');
-      }
-    }, 300);
+    schedule(() => nextLevelRef.current(level, targetMidi), 300);
   };
 
-  // Game Loop for checking pitch match
   useEffect(() => {
-    if (gameState !== 'playing' || !isListening || !targetMidi || !pitch) return;
-
-    const now = Date.now();
-    const dt = now - lastTimeRef.current;
-    lastTimeRef.current = now;
-
-    // Check if pitch matches target (tolerance decreases with level)
-    const currentMidi = pitch.midi + pitch.cents / 100;
-    const diff = Math.abs(currentMidi - targetMidi);
-
-    if (diff < TOLERANCE && pitch.clarity > 0.8) {
-      // Good pitch! Increase progress
-      const increment = (100 / HOLD_DURATION_MS) * (dt || 16);
-      setProgress(prev => {
-        const next = prev + increment;
-        if (next >= 100) {
-          handleSuccessRef.current();
-          return 100;
-        }
-        return next;
-      });
-    } else {
-      // Decay progress if miss
-      setProgress(prev => Math.max(0, prev - 1));
+    if (gameState !== 'playing' || phaseRef.current !== 'playing' || !isListening || targetMidi === null) return;
+    if (!pitch) {
+      lastTimeRef.current = 0;
+      progressRef.current = 0;
+      setProgress(0);
+      return;
     }
+    const now = Date.now();
+    const elapsed = lastTimeRef.current === 0 ? 0 : Math.min(64, Math.max(0, now - lastTimeRef.current));
+    lastTimeRef.current = now;
+    const matches = Math.abs(pitch.midi + pitch.cents / 100 - targetMidi) < TOLERANCE && pitch.clarity > 0.8;
+    const next = matches
+      ? Math.min(100, progressRef.current + 100 * elapsed / HOLD_DURATION_MS)
+      : Math.max(0, progressRef.current - 1);
+    progressRef.current = next;
+    setProgress(next);
+    if (next >= 100) handleSuccessRef.current();
   }, [pitch, targetMidi, gameState, isListening, TOLERANCE, HOLD_DURATION_MS]);
 
   const handleSuccess = () => {
+    if (phaseRef.current !== 'playing') return;
+    changePhase('success');
     clearFailTimer();
-    setGameState('success');
-    const newScore = score + 100 + (level * 10); // 关卡越高奖励越多
-    const newLevel = level + 1;
-    setScore(newScore);
-    
-    // Save score after each level
-    void saveScore(newScore, level);
-    
-    if (targetMidi) {
-        playNote(getFrequency(targetMidi), 0.2, 'sine');
-        playNote(getFrequency(targetMidi + 4), 0.2, 'sine');
-        playNote(getFrequency(targetMidi + 7), 0.4, 'sine');
+    clearScheduledWork();
+    const current = currentRef.current;
+    const nextScore = current.score + 100 + current.level * 10;
+    current.score = nextScore;
+    setScore(nextScore);
+    void saveScore(nextScore, current.level);
+    if (targetMidi !== null) {
+      void playNote(getFrequency(targetMidi), 0.2, 'sine');
+      void playNote(getFrequency(targetMidi + 4), 0.2, 'sine', undefined, true);
+      void playNote(getFrequency(targetMidi + 7), 0.4, 'sine', undefined, true);
     }
-    
-    confetti({
-      particleCount: 150,
-      spread: 70,
-      origin: { y: 0.6 },
-      colors: ['#2CB67D', '#FF8906', '#7F5AF0']
-    });
-
-    schedule(() => {
-        setLevel(newLevel);
-        nextLevel();
-    }, 2000);
+    confetti({ particleCount: 150, spread: 70, origin: { y: 0.6 }, colors: ['#2CB67D', '#FF8906', '#7F5AF0'] });
+    schedule(() => nextLevelRef.current(current.level + 1), 2000);
   };
   handleSuccessRef.current = handleSuccess;
 
-  useEffect(() => {
-    return () => {
-      stopListening();
-      clearFailTimer();
-      clearScheduledWork();
-    };
+  useEffect(() => () => {
+    stopListening();
+    if (failTimerRef.current) clearInterval(failTimerRef.current);
+    clearScheduledWork();
   }, [clearScheduledWork, stopListening]);
 
   return (

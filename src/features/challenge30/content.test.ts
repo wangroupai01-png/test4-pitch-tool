@@ -27,3 +27,17 @@ describe('30-day challenge content', () => {
     expect(CHALLENGE_DAYS.slice(25).every((day) => day.mode === 'melody')).toBe(true);
   });
 });
+
+it('offers distractors and varies correct positions throughout each listening challenge', () => {
+  for (const day of CHALLENGE_DAYS.filter((item) => item.mode !== 'sing')) {
+    const questions = buildQuestions(day, 5, 30);
+    expect(questions.every((question) => question.options.length >= 2), `day ${day.day} distractors`).toBe(true);
+    const positions = questions.map((question) => question.options.findIndex((option) => option.value === question.answer));
+    expect(new Set(positions).size, `day ${day.day} positions`).toBeGreaterThan(1);
+  }
+});
+
+it('asks for a root note on the root-note training day', () => {
+  const questions = buildQuestions(CHALLENGE_DAYS[23], 5, 30);
+  expect(questions.every((question) => /^\d+$/.test(question.answer))).toBe(true);
+});

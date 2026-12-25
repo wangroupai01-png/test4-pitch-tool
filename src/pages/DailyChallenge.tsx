@@ -1,129 +1,72 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Volume2, Star, RotateCcw, Home, Trophy } from 'lucide-react';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
-import { supabase } from '../lib/supabase';
+import { withSaveDeadline } from '../utils/withSaveDeadline';
 import { useUserStore } from '../store/useUserStore';
 import { useAudioPlayer } from '../hooks/useAudioPlayer';
 import { getMidiNoteName, getFrequency } from '../utils/musicTheory';
 import { checkAndUnlockAchievements, updateStreak } from '../utils/achievementChecker';
+import { useManagedTimeouts } from '../hooks/useManagedTimeouts';
+import { generateDailyQuestions, dailyChallengeType, INTERVAL_LABELS } from '../features/dailyChallenge/content';
+import type { DailyQuestion } from '../features/dailyChallenge/content';
+import { LessonSingingExercise } from '../features/lessons/LessonSingingExercise';
 import { settleDailyChallenge } from '../services/settlementService';
 
 const MotionDiv = motion.div as any;
 const MotionButton = motion.button as any;
-
-interface Question {
-  targetMidi: number;
-  options: number[];
-}
-
-// 根据星期几生成不同难度的题目
-const generateDailyQuestions = (): Question[] => {
-  const day = new Date().getDay();
-  const questions: Question[] = [];
-  
-  // 基础音域 C4-C5
-  const basicNotes = [60, 62, 64, 65, 67, 69, 71, 72];
-  // 扩展音域
-  const extendedNotes = [48, 50, 52, 53, 55, 57, 59, 60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81];
-  
-  let notePool = basicNotes;
-  let questionCount = 10;
-  
-  // 周六是高难挑战
-  if (day === 6) {
-    notePool = extendedNotes;
-    questionCount = 15;
-  }
-  // 周五是极速挑战，题目少但快
-  else if (day === 5) {
-    questionCount = 8;
-  }
-  
-  for (let i = 0; i < questionCount; i++) {
-    const targetMidi = notePool[Math.floor(Math.random() * notePool.length)];
-    // 生成4个选项，包含正确答案
-    const optionsSet = new Set<number>([targetMidi]);
-    while (optionsSet.size < 4) {
-      const randomNote = notePool[Math.floor(Math.random() * notePool.length)];
-      optionsSet.add(randomNote);
-    }
-    const options = Array.from(optionsSet).sort(() => Math.random() - 0.5);
-    questions.push({ targetMidi, options });
-  }
-  
-  return questions;
-};
 
 export const DailyChallenge = () => {
   const navigate = useNavigate();
   const { user } = useUserStore();
   const { playNote, isReady } = useAudioPlayer();
   
-  const [questions, setQuestions] = useState<Question[]>([]);
-  const [gameState, setGameState] = useState<'loading' | 'playing' | 'result'>('loading');
+  const [challengeDay, setChallengeDay] = useState(() => new Date().getDay());
+  const [questions, setQuestions] = useState<DailyQuestion[]>(() => generateDailyQuestions(challengeDay));
+  const { schedule, clearAll } = useManagedTimeouts();
+  const completedRound = useRef(false);
+  const isSpeedChallenge = challengeDay === 5;
+  const [deadline, setDeadline] = useState(() => Date.now() + 30_000);
+  const [secondsLeft, setSecondsLeft] = useState(30);
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [xpAwarded, setXpAwarded] = useState(0);
+  const [gameState, setGameState] = useState<'loading' | 'playing' | 'result'>('playing');
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
   const [correctCount, setCorrectCount] = useState(0);
   const [selectedAnswer, setSelectedAnswer] = useState<number | null>(null);
   const [showFeedback, setShowFeedback] = useState(false);
   const [isCorrect, setIsCorrect] = useState(false);
-  const [hasCompletedToday, setHasCompletedToday] = useState(false);
+  // The settlement RPC returns the server's daily best, including earlier rounds.
   const [todayBestScore, setTodayBestScore] = useState(0);
-
-  useEffect(() => {
-    initGame();
-  }, []);
-
-  const initGame = async () => {
-    // 检查今天是否已完成
-    if (user) {
-      const today = new Date().toISOString().split('T')[0];
-      const { data } = await supabase
-        .from('daily_challenge_scores')
-        .select('score')
-        .eq('user_id', user.id)
-        .eq('challenge_date', today)
-        .maybeSingle();
-      
-      if (data) {
-        setHasCompletedToday(true);
-        setTodayBestScore(data.score);
-      }
-    }
-    
-    const generatedQuestions = generateDailyQuestions();
-    setQuestions(generatedQuestions);
-    setGameState('playing');
-  };
 
   const currentQuestion = questions[currentQuestionIndex];
 
   const handlePlayNote = useCallback(() => {
     if (currentQuestion && isReady) {
       const frequency = getFrequency(currentQuestion.targetMidi);
-      playNote(frequency);
+      if (currentQuestion.kind === 'interval') {
+        void playNote(getFrequency(currentQuestion.baseMidi ?? 60), 0.5);
+        schedule(() => void playNote(getFrequency((currentQuestion.baseMidi ?? 60) + currentQuestion.targetMidi), 0.5), 650);
+      } else void playNote(frequency);
     }
-  }, [currentQuestion, isReady, playNote]);
+  }, [currentQuestion, isReady, playNote, schedule]);
 
-  const handleSelectAnswer = async (midi: number) => {
-    if (showFeedback || !currentQuestion) return;
+  const labelAnswer = (value: number) => currentQuestion?.kind === 'interval' ? INTERVAL_LABELS[value] : getMidiNoteName(value);
 
-    setSelectedAnswer(midi);
-    const correct = midi === currentQuestion.targetMidi;
+  const handleSelectAnswer = (answer: number | boolean) => {
+    if (showFeedback || !currentQuestion || completedRound.current) return;
+    const correct = typeof answer === 'boolean' ? answer : answer === currentQuestion.targetMidi;
+    setSelectedAnswer(typeof answer === 'number' ? answer : null);
     setIsCorrect(correct);
     setShowFeedback(true);
-
     const newCorrectCount = correct ? correctCount + 1 : correctCount;
-    
-    if (correct) {
-      setCorrectCount(newCorrectCount);
-    }
+    if (correct) setCorrectCount(newCorrectCount);
+    if (typeof answer === 'number' && currentQuestion.kind === 'note') void playNote(getFrequency(answer));
 
-    playNote(getFrequency(midi));
-
-    setTimeout(() => {
+    schedule(() => {
+      if (completedRound.current) return;
       if (currentQuestionIndex < questions.length - 1) {
         setCurrentQuestionIndex((prev) => prev + 1);
         setSelectedAnswer(null);
@@ -134,28 +77,48 @@ export const DailyChallenge = () => {
     }, 1200);
   };
 
-  const handleGameComplete = async (finalCorrectCount: number) => {
-    setGameState('result');
-
+  const saveScore = useCallback(async (finalCorrectCount: number) => {
     const score = Math.round((finalCorrectCount / questions.length) * 100);
     if (!user) return;
 
+    setSaveState('saving');
+    setXpAwarded(0);
     try {
-      const result = await settleDailyChallenge(score, getDayChallengeType());
+      const result = await withSaveDeadline(settleDailyChallenge(score, dailyChallengeType(challengeDay)));
       setTodayBestScore(result.bestScore);
+      setXpAwarded(result.xpAwarded);
+      setSaveState('saved');
+      window.dispatchEvent(new Event('mc:xp-updated'));
       if (result.firstCompletion) {
-        await updateStreak(user.id);
-        await checkAndUnlockAchievements(user.id);
+        // The challenge is saved even if an optional follow-up request fails.
+        void Promise.all([updateStreak(user.id), checkAndUnlockAchievements(user.id)])
+          .catch(error => console.warn('[DailyChallenge] Follow-up failed:', error));
       }
     } catch (err) {
+      setSaveState('error');
       console.error('[DailyChallenge] Error saving score:', err);
     }
-  };
+  }, [user, questions.length, challengeDay]);
 
-  const getDayChallengeType = () => {
-    const types = ['random', 'quiz', 'sing', 'interval', 'mixed', 'speed', 'hard'];
-    return types[new Date().getDay()];
-  };
+  const handleGameComplete = useCallback((finalCorrectCount: number) => {
+    if (completedRound.current) return;
+    completedRound.current = true;
+    clearAll();
+    setGameState('result');
+    void saveScore(finalCorrectCount);
+  }, [saveScore, clearAll]);
+
+  useEffect(() => {
+    if (!isSpeedChallenge || gameState !== 'playing') return;
+    const tick = () => {
+      const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      setSecondsLeft(remaining);
+      if (!remaining) handleGameComplete(correctCount);
+    };
+    tick();
+    const timer = setInterval(tick, 250);
+    return () => clearInterval(timer);
+  }, [isSpeedChallenge, gameState, deadline, correctCount, handleGameComplete]);
 
   const getScore = () => {
     return Math.round((correctCount / questions.length) * 100);
@@ -224,13 +187,21 @@ export const DailyChallenge = () => {
             <Trophy className="w-6 h-6" />
             每日挑战
           </h1>
+          {isSpeedChallenge && <p role="timer" className="mt-2 font-black text-white">剩余 {secondsLeft} 秒</p>}
         </div>
       )}
 
       {/* Main Content */}
       <main className="flex-1 flex flex-col items-center justify-center p-4 w-full max-w-2xl mx-auto">
         <AnimatePresence mode="wait">
-          {gameState === 'playing' && currentQuestion && (
+          {gameState === 'playing' && currentQuestion?.kind === 'sing' && (
+            <MotionDiv key={currentQuestionIndex} className="w-full">
+              <LessonSingingExercise question={{ type: 'sing', targetMidi: currentQuestion.targetMidi,
+                singingTargets: [currentQuestion.targetMidi], choices: [], correctValue: '', tolerance: 50, duration: 2000 }}
+                onComplete={handleSelectAnswer} />
+            </MotionDiv>
+          )}
+          {gameState === 'playing' && currentQuestion && currentQuestion.kind !== 'sing' && (
             <MotionDiv
               key={currentQuestionIndex}
               initial={{ opacity: 0, y: 20 }}
@@ -239,7 +210,7 @@ export const DailyChallenge = () => {
               className="w-full"
             >
               <Card className="!p-8 text-center relative overflow-hidden mb-6">
-                <h2 className="text-2xl font-black text-dark mb-8">这是什么音？</h2>
+                <h2 className="text-2xl font-black text-dark mb-8">{currentQuestion.kind === 'interval' ? '这两个音相隔什么音程？' : '这是什么音？'}</h2>
                 
                 {/* Play Button */}
                 <MotionButton
@@ -251,7 +222,7 @@ export const DailyChallenge = () => {
                   <Volume2 className="w-14 h-14 text-white" />
                 </MotionButton>
                 
-                <p className="text-slate-500 font-bold">点击播放音符</p>
+                <p className="text-slate-500 font-bold">{currentQuestion.kind === 'interval' ? '点击依次播放两个音' : '点击播放音符'}</p>
               </Card>
 
               {/* Options */}
@@ -288,7 +259,7 @@ export const DailyChallenge = () => {
                       onClick={() => handleSelectAnswer(midi)}
                       disabled={showFeedback}
                     >
-                      {getMidiNoteName(midi)}
+                      {labelAnswer(midi)}
                     </MotionButton>
                   );
                 })}
@@ -303,7 +274,7 @@ export const DailyChallenge = () => {
                     className={`mt-6 p-4 rounded-xl border-3 border-dark shadow-neo-sm ${isCorrect ? 'bg-secondary text-white' : 'bg-red-500 text-white'}`}
                   >
                     <p className="font-black text-lg">
-                      {isCorrect ? '正确！🎉' : `错误，正确答案是 ${getMidiNoteName(currentQuestion.targetMidi)}`}
+                      {isCorrect ? '正确！🎉' : `错误，正确答案是 ${labelAnswer(currentQuestion.targetMidi)}`}
                     </p>
                   </MotionDiv>
                 )}
@@ -346,23 +317,30 @@ export const DailyChallenge = () => {
                   </p>
                 </div>
 
-                {user && !hasCompletedToday && (
+                {user && saveState === 'saved' && xpAwarded > 0 && (
                   <MotionDiv 
                     initial={{ scale: 0.8, opacity: 0 }}
                     animate={{ scale: 1, opacity: 1 }}
                     className="bg-accent/10 rounded-xl p-4 mb-8 border-2 border-accent/20"
                   >
-                    <p className="text-accent font-black text-xl">+50 XP</p>
+                    <p className="text-accent font-black text-xl">+{xpAwarded} XP</p>
                     <p className="text-sm text-slate-500 font-medium">每日挑战奖励</p>
                   </MotionDiv>
                 )}
 
-                {hasCompletedToday && (
+                {user && saveState === 'saved' && (
                   <div className="bg-slate-100 rounded-xl p-4 mb-8 border-2 border-slate-200">
                     <p className="text-slate-600 font-bold">今日最高分: {todayBestScore}</p>
                   </div>
                 )}
 
+                {user && saveState === 'saving' && <p role="status" className="mb-4 font-bold">正在保存成绩…</p>}
+                {user && saveState === 'error' && (
+                  <div role="alert" className="mb-4 rounded-xl bg-red-100 p-4 text-red-700">
+                    <p>成绩保存失败，尚未确认奖励。请重试。</p>
+                    <Button onClick={() => void saveScore(correctCount)}>重试保存</Button>
+                  </div>
+                )}
                 {!user && (
                   <div className="bg-amber-100 rounded-xl p-4 mb-8 text-amber-800 border-2 border-amber-200">
                     <p className="font-bold">💡 登录后可保存挑战记录</p>
@@ -380,13 +358,21 @@ export const DailyChallenge = () => {
                   
                   <Button 
                     variant="secondary"
+                    disabled={saveState === 'saving' || saveState === 'error'}
                     className="w-full py-3"
                     onClick={() => {
+                      completedRound.current = false;
+                      setDeadline(Date.now() + 30_000);
+                      setSecondsLeft(30);
+                      setSaveState('idle');
+                      setXpAwarded(0);
                       setCurrentQuestionIndex(0);
                       setCorrectCount(0);
                       setSelectedAnswer(null);
                       setShowFeedback(false);
-                      setQuestions(generateDailyQuestions());
+                      const day = new Date().getDay();
+                      setChallengeDay(day);
+                      setQuestions(generateDailyQuestions(day));
                       setGameState('playing');
                     }}
                   >

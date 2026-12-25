@@ -1,3 +1,4 @@
+import { withSaveDeadline } from './withSaveDeadline';
 import { supabase } from '../lib/supabase';
 import { respondToPk, settlePkScore } from '../services/settlementService';
 
@@ -55,59 +56,34 @@ export interface UserSearchResult {
 
 // ============ 好友管理 ============
 
-// 搜索用户（按用户名或邮箱）
+// 搜索用户（按用户名）
 export const searchUsers = async (query: string, currentUserId: string): Promise<UserSearchResult[]> => {
   if (!query || query.length < 2) return [];
   
   try {
     console.log('[Friends] Searching for:', query, 'currentUser:', currentUserId);
     
-    // 获取所有用户（profiles 表没有 total_xp 字段）
-    const { data: allUsers, error } = await supabase
+    const normalizedQuery = query.trim();
+    if (normalizedQuery.length < 2) return [];
+    // PostgREST LIKE wildcards are escaped so the query remains a literal search.
+    const escapedQuery = normalizedQuery.replace(/[\\%_]/g, '\\$&');
+    const { data: users, error } = await supabase
       .from('profiles')
       .select('id, username, avatar_url')
       .neq('id', currentUserId)
-      .limit(100);
-    
-    if (error) {
-      console.error('[Friends] Search error:', error);
-      return [];
-    }
-    
-    if (!allUsers || allUsers.length === 0) {
-      console.log('[Friends] No users in database');
-      return [];
-    }
-    
-    console.log('[Friends] Total users found:', allUsers.length, 'Users:', allUsers.map(u => u.username));
-    
-    // 在客户端过滤匹配的用户
-    const queryLower = query.toLowerCase();
-    const users = allUsers.filter(user => {
-      // 按用户名匹配（支持部分匹配）
-      if (user.username && user.username.toLowerCase().includes(queryLower)) {
-        return true;
-      }
-      return false;
-    });
-    
-    console.log('[Friends] Matched users:', users.length);
-    
-    // 如果没有匹配的用户名，返回所有用户供选择
-    const resultUsers = users.length > 0 ? users : allUsers.slice(0, 20);
-    
-    if (users.length === 0) {
-      console.log('[Friends] No exact match, returning all users');
-    }
-    
+      .ilike('username', `%${escapedQuery}%`)
+      .limit(20);
+    if (error) throw error;
+    if (!users?.length) return [];
+
     // 获取当前用户的好友关系
     const { data: friendships } = await supabase
       .from('friendships')
       .select('*')
       .or(`user_id.eq.${currentUserId},friend_id.eq.${currentUserId}`);
     
-    // 映射好友状态（使用 resultUsers 而不是 users）
-    return resultUsers.map(user => {
+    // 为匹配的用户补充好友状态
+    return users.map(user => {
       let friendship_status: UserSearchResult['friendship_status'] = 'none';
       
       const friendship = friendships?.find(f => 
@@ -135,7 +111,7 @@ export const searchUsers = async (query: string, currentUserId: string): Promise
     });
   } catch (error) {
     console.error('[Friends] Search exception:', error);
-    return [];
+    throw error;
   }
 };
 
@@ -237,10 +213,8 @@ export const getFriendList = async (userId: string): Promise<FriendInfo[]> => {
       .eq('status', 'accepted')
       .or(`user_id.eq.${userId},friend_id.eq.${userId}`);
     
-    if (error || !friendships) {
-      console.error('[Friends] Get list error:', error);
-      return [];
-    }
+    if (error) throw error;
+    if (!friendships) return [];
     
     // 获取好友的用户ID
     const friendIds = friendships.map(f => 
@@ -279,7 +253,7 @@ export const getFriendList = async (userId: string): Promise<FriendInfo[]> => {
     }).sort((a, b) => b.total_xp - a.total_xp); // 按XP排序
   } catch (err) {
     console.error('[Friends] Get list exception:', err);
-    return [];
+    throw err;
   }
 };
 
@@ -293,10 +267,8 @@ export const getPendingRequests = async (userId: string): Promise<FriendInfo[]> 
       .eq('friend_id', userId)
       .eq('status', 'pending');
     
-    if (error || !requests) {
-      console.error('[Friends] Get requests error:', error);
-      return [];
-    }
+    if (error) throw error;
+    if (!requests) return [];
     
     if (requests.length === 0) return [];
     
@@ -329,7 +301,7 @@ export const getPendingRequests = async (userId: string): Promise<FriendInfo[]> 
     });
   } catch (err) {
     console.error('[Friends] Get requests exception:', err);
-    return [];
+    throw err;
   }
 };
 
@@ -458,7 +430,7 @@ export const submitChallengeScore = async (
   score: number
 ): Promise<{ success: boolean; completed?: boolean; winnerId?: string }> => {
   try {
-    const result = await settlePkScore(challengeId, score);
+    const result = await withSaveDeadline(settlePkScore(challengeId, score));
     return { success: true, completed: result.completed, winnerId: result.winnerId || undefined };
   } catch (err) {
     console.error('[Friends] Submit score error:', err);
@@ -476,10 +448,8 @@ export const getChallenges = async (userId: string): Promise<FriendChallenge[]> 
       .order('created_at', { ascending: false })
       .limit(20);
     
-    if (error || !data) {
-      console.error('[Friends] Get challenges error:', error);
-      return [];
-    }
+    if (error) throw error;
+    if (!data) return [];
     
     // 获取相关用户信息
     const userIds = new Set<string>();
@@ -500,7 +470,7 @@ export const getChallenges = async (userId: string): Promise<FriendChallenge[]> 
     }));
   } catch (err) {
     console.error('[Friends] Get challenges exception:', err);
-    return [];
+    throw err;
   }
 };
 

@@ -1,4 +1,4 @@
-import { useRef, useEffect, useCallback } from 'react';
+import { useRef, useEffect, useCallback, useSyncExternalStore } from 'react';
 
 // Singleton AudioContext
 let globalAudioContext: AudioContext | null = null;
@@ -80,15 +80,37 @@ export const INSTRUMENTS = {
 
 export type InstrumentId = keyof typeof INSTRUMENTS;
 
-// 默认乐器
+const listeners = new Set<() => void>();
+const lookupInstrument = (value: string | null): InstrumentId =>
+  value && Object.hasOwn(INSTRUMENTS, value) ? value as InstrumentId : 'acoustic_grand_piano';
+
 let currentInstrument: InstrumentId = 'acoustic_grand_piano';
+try { currentInstrument = lookupInstrument(localStorage.getItem('preferredInstrument')); }
+catch { /* Private browsing may disable storage. */ }
 
-// 获取当前乐器
 export const getCurrentInstrument = () => currentInstrument;
-
-// 设置当前乐器
-export const setCurrentInstrument = (instrument: InstrumentId) => {
+const notify = (instrument: InstrumentId) => {
   currentInstrument = instrument;
+  listeners.forEach(fn => fn());
+};
+
+const handleStorage = (event: StorageEvent) => {
+  if (event.key === 'preferredInstrument') notify(lookupInstrument(event.newValue));
+};
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  if (listeners.size === 1) window.addEventListener('storage', handleStorage);
+  return () => {
+    listeners.delete(listener);
+    if (!listeners.size) window.removeEventListener('storage', handleStorage);
+  };
+};
+
+export const useCurrentInstrument = () => useSyncExternalStore(subscribe, getCurrentInstrument);
+export const setCurrentInstrument = (instrument: InstrumentId) => {
+  notify(instrument);
+  try { localStorage.setItem('preferredInstrument', instrument); }
+  catch { /* The selection still applies for this session. */ }
 };
 
 // Cache for loaded audio buffers - 按乐器分类
@@ -179,19 +201,20 @@ export const preloadInstrument = async (
 };
 
 interface ActiveNote {
-  source: AudioBufferSourceNode;
+  source: AudioScheduledSourceNode;
   gainNode: GainNode;
 }
 
 export const useAudioPlayer = () => {
-  const currentNoteRef = useRef<ActiveNote | null>(null);
+  const activeNotes = useRef(new Set<ActiveNote>());
+  const playback = useRef(0);
   
   // Always ready after initial module load (preloading is async but non-blocking)
   const isReady = true;
 
   const stopCurrentNote = useCallback(() => {
-    if (currentNoteRef.current) {
-      const { source, gainNode } = currentNoteRef.current;
+    playback.current++;
+    for (const { source, gainNode } of activeNotes.current) {
       try {
         // Fade out quickly to avoid clicks
         const ctx = getAudioContext();
@@ -209,13 +232,16 @@ export const useAudioPlayer = () => {
       } catch {
         // Ignore errors
       }
-      currentNoteRef.current = null;
     }
+    activeNotes.current.clear();
   }, []);
 
-  const playNote = useCallback(async (frequency: number, duration: number = 1.5, _type?: OscillatorType, instrument?: InstrumentId) => {
-    // Stop any currently playing note first
-    stopCurrentNote();
+  const playNote = useCallback(async (frequency: number, duration: number = 1.5, _type?: OscillatorType, instrument?: InstrumentId, layer = false) => {
+    if (!Number.isFinite(frequency) || frequency <= 0) return;
+    // Simultaneous chord voices share a generation. A new exercise or explicit
+    // stop invalidates pending sample loads as well as already playing notes.
+    if (!layer) stopCurrentNote();
+    const session = playback.current;
 
     const ctx = getAudioContext();
     
@@ -229,6 +255,7 @@ export const useAudioPlayer = () => {
       }
     }
     
+    if (session !== playback.current) return;
     // 额外的 iOS 激活尝试
     if (!audioActivated) {
       activateAudioOnUserInteraction();
@@ -240,6 +267,16 @@ export const useAudioPlayer = () => {
     // Try to load the instrument sample (use passed instrument or current global setting)
     const buffer = await loadInstrumentSample(midi, instrument || currentInstrument);
     
+    if (session !== playback.current) return;
+    const track = (source: AudioScheduledSourceNode, gainNode: GainNode) => {
+      const note = { source, gainNode };
+      activeNotes.current.add(note);
+      source.onended = () => {
+        activeNotes.current.delete(note);
+        source.disconnect();
+        gainNode.disconnect();
+      };
+    };
     if (!buffer) {
       // Fallback to simple sine wave if sample fails to load
       const osc = ctx.createOscillator();
@@ -250,6 +287,7 @@ export const useAudioPlayer = () => {
       gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
       osc.connect(gain);
       gain.connect(ctx.destination);
+      track(osc, gain);
       osc.start();
       osc.stop(ctx.currentTime + duration);
       return;
@@ -268,30 +306,13 @@ export const useAudioPlayer = () => {
     gainNode.gain.setValueAtTime(volume, ctx.currentTime);
     
     // Natural decay - let the sample play, then fade out
-    const fadeOutStart = ctx.currentTime + duration - 0.3;
+    const fadeOutStart = ctx.currentTime + Math.max(0, duration - 0.3);
     gainNode.gain.setValueAtTime(volume, fadeOutStart);
     gainNode.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
     
+    track(source, gainNode);
     source.start(0);
-    
-    // Store reference
-    currentNoteRef.current = { source, gainNode };
-    
-    // Stop after duration
     source.stop(ctx.currentTime + duration + 0.1);
-    
-    // Cleanup
-    source.onended = () => {
-      try {
-        source.disconnect();
-        gainNode.disconnect();
-      } catch {
-        // Ignore
-      }
-      if (currentNoteRef.current?.source === source) {
-        currentNoteRef.current = null;
-      }
-    };
   }, [stopCurrentNote]);
 
   // Cleanup on unmount

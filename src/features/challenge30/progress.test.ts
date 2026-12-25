@@ -38,3 +38,18 @@ describe('30-day challenge progress', () => {
     expect(localDateKey(new Date(2026, 8, 16, 0, 30))).toBe('2026-09-16');
   });
 });
+
+it('repairs invalid local data while keeping valid days and collections', async () => {
+  const { normalizeProgress } = await import('./progress');
+  const repaired = normalizeProgress({ version: 1, startedOn: 'bad-date', days: {
+    1: { completedTasks: ['warmup', 'learn', 'drill', 'challenge', 'reward'], attempts: 8, correct: 7, startedAt: now, completedAt: now },
+    2: null,
+    3: {},
+    4: { attempts: -1, correct: Infinity, completedTasks: null },
+  }, rewards: [1, 1, 31] });
+  expect(repaired.startedOn).toBe('2026-09-15');
+  expect(repaired.rewards).toEqual([1]);
+  expect(repaired.days['1']).toMatchObject({ attempts: 8, correct: 7, completedAt: now });
+  expect(repaired.days['3']).toEqual({ completedTasks: [], attempts: 0, correct: 0 });
+  expect(Number.isFinite(getUnlockedDay(repaired))).toBe(true);
+});

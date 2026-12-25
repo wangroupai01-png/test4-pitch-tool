@@ -4,7 +4,7 @@ import { ChevronDown, Volume2 } from 'lucide-react';
 import { 
   INSTRUMENTS, 
   type InstrumentId, 
-  getCurrentInstrument, 
+  useCurrentInstrument,
   setCurrentInstrument, 
   preloadInstrument 
 } from '../../hooks/useAudioPlayer';
@@ -18,20 +18,11 @@ interface InstrumentSelectorProps {
 
 export const InstrumentSelector = ({ compact = false }: InstrumentSelectorProps) => {
   const [isOpen, setIsOpen] = useState(false);
-  const [selectedInstrument, setSelectedInstrument] = useState<InstrumentId>(getCurrentInstrument());
+  const selectedInstrument = useCurrentInstrument();
   const [loading, setLoading] = useState(false);
   const [loadingProgress, setLoadingProgress] = useState(0);
   const { playNote } = useAudioPlayer();
   const dropdownRef = useRef<HTMLDivElement>(null);
-
-  // 从本地存储加载乐器偏好
-  useEffect(() => {
-    const savedInstrument = localStorage.getItem('preferredInstrument') as InstrumentId | null;
-    if (savedInstrument && INSTRUMENTS[savedInstrument]) {
-      setSelectedInstrument(savedInstrument);
-      setCurrentInstrument(savedInstrument);
-    }
-  }, []);
 
   // 点击外部关闭
   useEffect(() => {
@@ -73,9 +64,7 @@ export const InstrumentSelector = ({ compact = false }: InstrumentSelectorProps)
   const handleSelectInstrument = async (instrumentId: InstrumentId) => {
     setLoading(true);
     setLoadingProgress(0);
-    setSelectedInstrument(instrumentId);
     setCurrentInstrument(instrumentId);
-    localStorage.setItem('preferredInstrument', instrumentId);
     
     // 先完成预加载，显示进度
     await preloadInstrument(instrumentId, (loaded, total) => {
@@ -99,6 +88,7 @@ export const InstrumentSelector = ({ compact = false }: InstrumentSelectorProps)
     <div ref={dropdownRef} className="relative">
       {/* 触发按钮 */}
       <button
+        aria-label={'乐器音色 · ' + currentInstrument.name}
         onClick={() => setIsOpen(!isOpen)}
         className={`
           flex items-center gap-2 px-3 py-2 rounded-xl border-2 border-dark 

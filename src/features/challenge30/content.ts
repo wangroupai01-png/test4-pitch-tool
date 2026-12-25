@@ -48,13 +48,13 @@ export const CHALLENGE_DAYS: ChallengeDay[] = [
 
   day(22, '第四章 · 听懂和声', '大三和弦', '识别明亮稳定的和弦', '大三和弦由根音、大三度和纯五度组成，通常明亮而完整。', '听中间那个音是否把整体染亮。', [60, 64, 67], '阳光和弦', '☀'),
   day(23, '第四章 · 听懂和声', '小三和弦', '识别柔和深沉的和弦', '小三和弦把中间音降低半音，整体色彩立即变得柔和。', '对比大三和弦，注意明暗变化。', [60, 63, 67], '月光和弦', '☾'),
-  day(24, '第四章 · 听懂和声', '和弦根音', '听出和声的地基', '根音决定和弦的归属。即使不是最低音，也要寻找最有“回家感”的音。', '先哼出最稳定的低层感觉。', [48, 52, 55, 60, 64, 67], '根音罗盘', '◆'),
+  day(24, '第四章 · 听懂和声', '和弦根音', '听出和声的地基', '根音决定和弦的归属。本节使用原位和弦，根音就是最低音。先听出低层的稳定音，再选择它的音名。', '先哼出最稳定的低层感觉。', [48, 52, 55, 60, 64, 67], '根音罗盘', '◆'),
   day(25, '第四章 · 听懂和声', '属七和弦', '听见推动解决的力量', '属七和弦比大三和弦多一层张力，常强烈推动音乐回到主和弦。', '听它是否完整却仍然“没说完”。', [55, 59, 62, 65, 67], '和声引擎', '7'),
   day(26, '第四章 · 听懂和声', '旋律方向', '记住三到五个音的走势', '先记上行、下行、重复和转折，再记具体音符，旋律记忆会更稳。', '用手势画出轮廓，不急着报音名。', [60, 62, 64, 65, 67], '旋律轨迹', '⌁'),
-  day(27, '第四章 · 听懂和声', '旋律中的跳进', '区分级进与跳进', '相邻移动叫级进，跨过一个或更多音叫跳进。跳进通常是旋律记忆的锚点。', '先抓最大的一跳，再补周围小步。', [60, 62, 64, 67, 69, 72], '跳进捕手', '⌇'),
-  day(28, '第四章 · 听懂和声', '节奏与音高同行', '在节奏中保持音高记忆', '真实旋律同时包含节奏和音高。先固定节拍，再把音放进节拍格子。', '轻拍稳定拍点，不追着每个音跑。', [60, 62, 64, 65, 67, 69], '节拍齿轮', '♩', '稀有'),
-  day(29, '第四章 · 听懂和声', '歌曲片段拆解', '综合使用音高、音程与和声', '面对真实音乐，先找主音，再看旋律方向和关键跳进，最后判断和声色彩。', '一次只解决一个层次，不要同时猜全部。', [55, 60, 62, 64, 67, 69, 72], '歌曲解码器', '⌘', '稀有'),
-  day(30, '终章 · 耳力毕业礼', '30 天综合挑战', '完成你的第一轮系统训练', '你已经建立了单音坐标、音程感觉、音准控制与和声意识。下一步是重复弱项，而不是从头刷数量。', '相信第一判断，再用听觉证据复核。', [48, 55, 60, 62, 64, 65, 67, 69, 71, 72, 76], '音感挑战者勋章', '★', '珍藏'),
+  day(27, '第四章 · 听懂和声', '旋律中的跳进', '借助跳进辨认旋律轮廓', '相邻移动叫级进，跨过一个或更多音叫跳进。听三音片段时，用最大的一跳帮助记住整体上行、下行或转折的轮廓。', '先抓最大的一跳，再判断整体方向。', [60, 62, 64, 67, 69, 72], '跳进捕手', '⌇'),
+  day(28, '第四章 · 听懂和声', '稳定节拍中的旋律', '在均匀节拍中辨认旋律方向', '今天在均匀节拍中复习三音旋律的上行、下行、转折和重复。先保持稳定拍点，再听清每次移动的方向。', '轻拍稳定拍点，注意每个音相对前一个音的方向。', [60, 62, 64, 65, 67, 69], '节拍齿轮', '♩', '稀有'),
+  day(29, '第四章 · 听懂和声', '短旋律拆解', '在不同音区辨认三音旋律轮廓', '把短旋律拆成连续的移动方向：上行、下行、先升后降，或重复后上行。在不同音区中寻找相同的轮廓。', '先记方向，再比较起点和落点。', [55, 60, 62, 64, 67, 69, 72], '歌曲解码器', '⌘', '稀有'),
+  day(30, '终章 · 耳力毕业礼', '30 天结业测验', '用跨音区旋律轮廓完成本轮训练', '最后一天用不同音区的三音旋律检查轮廓辨认。完成后可以回看各天练习，针对单音、音程、模唱或和弦中的薄弱项继续训练。', '先识别移动方向，再用起点和落点复核。', [48, 55, 60, 62, 64, 65, 67, 69, 71, 72, 76], '音感挑战者勋章', '★', '珍藏'),
 ];
 
 const rotate = <T,>(items: T[], offset: number) => items.map((_, index) => items[(index + offset) % items.length]);
@@ -71,22 +71,47 @@ const MELODIES = [
   { value: 'repeat', label: '重复后上行', offsets: [0, 0, 3] },
 ];
 
+const shuffled = <T,>(items: T[], seed: number): T[] => {
+  const result = [...items];
+  let state = seed >>> 0;
+  for (let index = result.length - 1; index > 0; index -= 1) {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    const swap = state % (index + 1);
+    [result[index], result[swap]] = [result[swap], result[index]];
+  }
+  return result;
+};
+
+// The answer slot varies independently of the sound and its answer value.
+const orderOptions = (question: ListeningQuestion, day: number, seed: number, index: number): ListeningQuestion => {
+  const correct = question.options.find((option) => option.value === question.answer)!;
+  const other = shuffled(question.options.filter((option) => option.value !== question.answer), day * 8191 + seed * 31 + index * 997);
+  const count = question.options.length;
+  const slots = shuffled(Array.from({ length: count }, (_, slot) => slot), day * 65537 + seed * 257 + Math.floor(index / count));
+  other.splice(slots[index % count], 0, correct);
+  return { ...question, options: other };
+};
+
 export const buildQuestions = (trainingDay: ChallengeDay, count: number, seed = 0): ListeningQuestion[] => {
   const pool = [...new Set(trainingDay.notePool)];
-  return Array.from({ length: count }, (_, index) => {
+  return Array.from({ length: count }, (_, index): ListeningQuestion => {
     const targetIndex = (trainingDay.day + seed + index * 2) % pool.length;
     const targetMidi = pool[targetIndex];
 
     if (trainingDay.mode === 'interval') {
       const intervals = trainingDay.focusValues?.length ? trainingDay.focusValues : [1, 2, 3, 4, 5, 7, 12];
       const interval = intervals[(seed + index) % intervals.length];
-      const optionValues = [...new Set([interval, ...rotate(intervals, index).filter((value) => value !== interval)])].slice(0, Math.min(4, intervals.length));
+      const distractors = intervals.length > 1 ? intervals : [5, 7];
+      const optionValues = [...new Set([interval, ...rotate(distractors, index).filter((value) => value !== interval)])].slice(0, 4);
       return { id: `${trainingDay.day}-${seed}-${index}`, audioMidis: [targetMidi, targetMidi + interval], answer: String(interval), options: rotate(optionValues, index % optionValues.length).map((value) => ({ value: String(value), label: INTERVAL_LABELS[value] || `${value} 个半音` })), feedback: `两个音相距 ${INTERVAL_LABELS[interval] || `${interval} 个半音`}` };
     }
 
     if (trainingDay.mode === 'chord') {
       const choices = trainingDay.focusValues?.map((value) => CHORDS[value]).filter(Boolean) || CHORDS;
       const chord = choices[(seed + index) % choices.length];
+      if (trainingDay.day === 24) {
+        return { id: `${trainingDay.day}-${seed}-${index}`, audioMidis: chord.intervals.map((offset) => targetMidi + offset), answer: String(targetMidi), options: pool.slice().sort((a, b) => Math.abs(a - targetMidi) - Math.abs(b - targetMidi)).slice(0, 4).map((value) => ({ value: String(value), label: getMidiNoteName(value) })), feedback: `和弦根音是 ${getMidiNoteName(targetMidi)}`, playTogether: true };
+      }
       return { id: `${trainingDay.day}-${seed}-${index}`, audioMidis: chord.intervals.map((offset) => targetMidi + offset), answer: chord.value, options: rotate(choices, index % choices.length).map(({ value, label }) => ({ value, label })), feedback: `这是${chord.label}`, playTogether: true };
     }
 
@@ -98,5 +123,5 @@ export const buildQuestions = (trainingDay: ChallengeDay, count: number, seed = 
     const candidatePool = rotate(pool, targetIndex);
     const optionValues = [...new Set([targetMidi, ...candidatePool.filter((note) => note !== targetMidi)])].slice(0, Math.min(4, pool.length));
     return { id: `${trainingDay.day}-${seed}-${index}`, audioMidis: [targetMidi], answer: String(targetMidi), options: rotate(optionValues, index % optionValues.length).map((value) => ({ value: String(value), label: getMidiNoteName(value) })), feedback: `正确音高是 ${getMidiNoteName(targetMidi)}` };
-  });
+  }).map((question, index) => orderOptions(question, trainingDay.day, seed, index));
 };

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Mail, Lock, User, LogIn, UserPlus } from 'lucide-react';
+import { supabase } from '../../lib/supabase';
 import { Button } from '../ui/Button';
 import { useUserStore } from '../../store/useUserStore';
 
@@ -10,9 +11,12 @@ interface AuthModalProps {
   onClose: () => void;
 }
 
-export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
+export const AuthModal = ({ isOpen, onClose }: AuthModalProps) =>
+  isOpen ? <AuthForm onClose={onClose} /> : null;
+
+const AuthForm = ({ onClose }: Pick<AuthModalProps, 'onClose'>) => {
   const navigate = useNavigate();
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [mode, setMode] = useState<'login' | 'register' | 'reset'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [username, setUsername] = useState('');
@@ -28,7 +32,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
     setLoading(true);
     
     try {
-      if (mode === 'login') {
+      if (mode === 'reset') {
+        const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+          redirectTo: window.location.origin + '/reset-password',
+        });
+        if (error) setError('暂时无法发送重置邮件，请稍后重试。');
+        else setSuccess(true);
+      } else if (mode === 'login') {
         const result = await signInWithEmail(email, password);
         if (result.error) {
           setError(result.error);
@@ -70,13 +80,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
   
   return (
     <AnimatePresence>
-      {isOpen && (
+
         <MotionDiv
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
-          onClick={onClose}
+          className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[80] flex items-center justify-center p-4"
+          onClick={loading ? undefined : onClose}
         >
           <MotionDiv
             initial={{ scale: 0.9, opacity: 0, y: 20 }}
@@ -87,7 +97,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
           >
             {/* Close Button */}
             <button
-              onClick={onClose}
+              aria-label="关闭" onClick={onClose}
               className="absolute top-4 right-4 p-2 hover:bg-slate-100 rounded-full transition-colors"
             >
               <X className="w-5 h-5" />
@@ -98,17 +108,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
                 <div className="w-16 h-16 bg-secondary rounded-full flex items-center justify-center mx-auto mb-4 border-3 border-dark">
                   <Mail className="w-8 h-8 text-white" />
                 </div>
-                <h2 className="text-2xl font-black mb-2">验证邮件已发送！</h2>
+                <h2 className="text-2xl font-black mb-2">{mode === 'reset' ? '请查看邮箱' : '验证邮件已发送！'}</h2>
                 <p className="text-slate-600 mb-6">
-                  请检查你的邮箱 <strong>{email}</strong> 并点击验证链接完成注册。
+                  {mode === 'reset' ? '如果该邮箱已注册，请使用邮件中的链接设置新密码。' : <>请检查你的邮箱 <strong>{email}</strong> 并点击验证链接完成注册。</>}
                 </p>
-                <Button onClick={onClose}>知道了</Button>
+                <Button onClick={loading ? undefined : onClose}>知道了</Button>
               </div>
             ) : (
               <>
                 {/* Title */}
                 <h2 className="text-2xl md:text-3xl font-black mb-6 text-center">
-                  {mode === 'login' ? '欢迎回来' : '创建账号'}
+                  {mode === 'login' ? '欢迎回来' : mode === 'reset' ? '找回密码' : '创建账号'}
                 </h2>
                 
                 {/* Form */}
@@ -144,7 +154,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
                     </div>
                   </div>
                   
-                  <div>
+                  {mode !== 'reset' && <div>
                     <label className="block text-sm font-bold text-slate-600 mb-1">密码</label>
                     <div className="relative">
                       <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
@@ -158,8 +168,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
                         className="w-full pl-10 pr-4 py-3 border-3 border-dark rounded-xl font-bold focus:outline-none focus:ring-2 focus:ring-primary"
                       />
                     </div>
-                  </div>
-                  
+                  </div>}
+                  {mode === 'login' && <button type="button" disabled={loading} className="text-primary font-bold text-sm" onClick={() => { setPassword(''); setError(null); setMode('reset'); }}>忘记密码？</button>}
+
                   {error && (
                     <div className="bg-red-50 border-2 border-red-200 text-red-600 px-4 py-2 rounded-lg text-sm font-bold">
                       {error}
@@ -174,7 +185,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
                   >
                     {loading ? (
                       '处理中...'
-                    ) : mode === 'login' ? (
+                    ) : mode === 'reset' ? '发送重置邮件' : mode === 'login' ? (
                       <>
                         <LogIn className="w-5 h-5" />
                         登录
@@ -194,7 +205,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
                     {mode === 'login' ? '还没有账号？' : '已有账号？'}
                   </span>
                   <button
+                    disabled={loading}
                     onClick={() => {
+                      setPassword('');
                       setMode(mode === 'login' ? 'register' : 'login');
                       setError(null);
                     }}
@@ -207,7 +220,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
             )}
           </MotionDiv>
         </MotionDiv>
-      )}
     </AnimatePresence>
   );
 };

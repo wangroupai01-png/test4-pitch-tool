@@ -20,7 +20,7 @@ interface Recording {
 
 export const FreeMode = () => {
   const navigate = useNavigate();
-  const { startListening, stopListening, isListening, pitch, mediaStream, error: microphoneError } = usePitchDetector();
+  const { startListening, stopListening, isListening, isStarting, pitch, mediaStream, error: microphoneError } = usePitchDetector();
   const { playNote } = useAudioPlayer();
   
   // 音域测试状态
@@ -39,6 +39,8 @@ export const FreeMode = () => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const recordingDurationRef = useRef(0); // 用于在回调中获取最新时长
   const recordingsRef = useRef<Recording[]>([]);
+  const mountedRef = useRef(true);
+  const [recordingError, setRecordingError] = useState<string | null>(null);
   
   // 目标音辅助线状态
   const [showTargetLine, setShowTargetLine] = useState(false);
@@ -103,6 +105,12 @@ export const FreeMode = () => {
       return;
     }
     
+    if (mediaRecorderRef.current?.state === 'recording') return;
+    if (typeof MediaRecorder === 'undefined') {
+      setRecordingError('当前浏览器不支持录音，请使用新版浏览器。');
+      return;
+    }
+    setRecordingError(null);
     audioChunksRef.current = [];
     const mediaRecorder = new MediaRecorder(mediaStream);
     mediaRecorderRef.current = mediaRecorder;
@@ -114,6 +122,7 @@ export const FreeMode = () => {
     };
     
     mediaRecorder.onstop = () => {
+      if (!mountedRef.current) return;
       const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
       const url = URL.createObjectURL(blob);
       // 使用 ref 获取最新的录音时长
@@ -125,7 +134,10 @@ export const FreeMode = () => {
         duration: finalDuration,
         timestamp: new Date(),
       };
-      setRecordings(prev => [newRecording, ...prev].slice(0, 5)); // 最多保留5条
+      const next = [newRecording, ...recordingsRef.current];
+      next.slice(5).forEach((recording) => URL.revokeObjectURL(recording.url));
+      recordingsRef.current = next.slice(0, 5);
+      setRecordings(recordingsRef.current);
       setRecordingDuration(0);
       recordingDurationRef.current = 0;
     };
@@ -169,20 +181,27 @@ export const FreeMode = () => {
       setPlayingId(null);
     };
     
-    audio.play();
+    void audio.play().catch(() => {
+      if (!mountedRef.current || audioRef.current !== audio) return;
+      setPlayingId(null);
+      setRecordingError('录音播放失败，请重试或重新录音。');
+    });
   };
   
   // 删除录音
   const deleteRecording = (id: string) => {
-    setRecordings(prev => {
-      const recording = prev.find(r => r.id === id);
-      if (recording) {
-        URL.revokeObjectURL(recording.url);
-      }
-      return prev.filter(r => r.id !== id);
-    });
+    if (playingId === id && audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.removeAttribute('src');
+      audioRef.current = null;
+      setPlayingId(null);
+    }
+    const recording = recordingsRef.current.find((item) => item.id === id);
+    if (recording) URL.revokeObjectURL(recording.url);
+    recordingsRef.current = recordingsRef.current.filter((item) => item.id !== id);
+    setRecordings(recordingsRef.current);
   };
-  
+
   // 格式化时长
   const formatDuration = (seconds: number) => {
     const mins = Math.floor(seconds / 60);
@@ -197,18 +216,19 @@ export const FreeMode = () => {
   
   // 清理资源
   useEffect(() => {
-    recordingsRef.current = recordings;
-  }, [recordings]);
-
-  useEffect(() => {
+    mountedRef.current = true;
     return () => {
-      if (recordingTimerRef.current) {
-        clearInterval(recordingTimerRef.current);
+      mountedRef.current = false;
+      if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
+      const recorder = mediaRecorderRef.current;
+      if (recorder) {
+        recorder.onstop = null;
+        recorder.ondataavailable = null;
+        if (recorder.state !== 'inactive') recorder.stop();
       }
-      if (audioRef.current) {
-        audioRef.current.pause();
-      }
-      recordingsRef.current.forEach(r => URL.revokeObjectURL(r.url));
+      audioRef.current?.pause();
+      recordingsRef.current.forEach((recording) => URL.revokeObjectURL(recording.url));
+      recordingsRef.current = [];
     };
   }, []);
 
@@ -223,9 +243,9 @@ export const FreeMode = () => {
 
   return (
     <div className="min-h-screen bg-light-bg flex flex-col p-3 md:p-8">
-      {microphoneError && (
+      {(microphoneError || recordingError) && (
         <div role="alert" className="mx-auto mb-4 w-full max-w-4xl rounded-xl border-3 border-dark bg-red-50 p-4 font-bold text-red-700 shadow-neo-sm">
-          {microphoneError}
+          {microphoneError || recordingError}
         </div>
       )}
       {/* Header */}
@@ -267,11 +287,12 @@ export const FreeMode = () => {
             </div>
             <Button 
               onClick={toggleListening}
+              disabled={isStarting}
               variant={isListening ? "secondary" : "primary"}
               size="sm"
               className="shrink-0"
             >
-              {isListening ? '停止' : '开始'}
+              {isStarting ? '正在请求麦克风…' : isListening ? '停止' : '开始'}
             </Button>
           </Card>
 
@@ -402,6 +423,7 @@ export const FreeMode = () => {
                 recordings.map((recording, index) => (
                   <div key={recording.id} className="flex items-center gap-2 bg-white rounded-lg border-2 border-dark p-2">
                     <Button 
+                      aria-label="播放录音"
                       size="sm" 
                       variant={playingId === recording.id ? "secondary" : "outline"}
                       onClick={() => playRecording(recording)}
@@ -416,6 +438,7 @@ export const FreeMode = () => {
                     <Button 
                       size="sm" 
                       variant="ghost"
+                      aria-label="删除录音"
                       onClick={() => deleteRecording(recording.id)}
                       className="!p-1.5 text-red-500 hover:bg-red-50"
                     >

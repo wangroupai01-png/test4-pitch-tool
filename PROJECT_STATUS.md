@@ -1,7 +1,7 @@
 # 🎯 Melody Challenger 项目状态总览
 
-> **最后更新**: 2026-09-15<br>
-> **当前版本**: v3.4.0-30-day-challenge<br>
+> **最后更新**: 2026-12-25<br>
+> **当前版本**: v3.4.1<br>
 > **线上地址**: https://www.melodychallenger.com
 
 ---

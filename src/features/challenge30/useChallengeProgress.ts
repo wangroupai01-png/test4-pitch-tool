@@ -3,6 +3,7 @@ import { completeTask, EMPTY_PROGRESS, normalizeProgress, recordAnswer } from '.
 import type { ChallengeProgress, ChallengeTaskId } from './types';
 
 const STORAGE_KEY = 'melody-challenge-30-v1';
+const LOCK_KEY = `${STORAGE_KEY}-write`;
 
 const readProgress = (): ChallengeProgress => {
   try {
@@ -16,17 +17,36 @@ const readProgress = (): ChallengeProgress => {
 export const useChallengeProgress = () => {
   const [progress, setProgress] = useState<ChallengeProgress>(readProgress);
 
+  const updateProgress = useCallback((update: (current: ChallengeProgress) => ChallengeProgress) => {
+    const commit = () => {
+      // Read inside the lock so a stale tab never replaces another tab's progress.
+      const next = update(readProgress());
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      setProgress(next);
+    };
+    if (navigator.locks) {
+      void navigator.locks.request(LOCK_KEY, commit).catch(() => setProgress(readProgress()));
+    } else {
+      commit();
+    }
+  }, []);
+
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
-  }, [progress]);
+    const synchronize = (event: StorageEvent) => {
+      if (event.key === STORAGE_KEY || event.key === null) setProgress(readProgress());
+    };
+    window.addEventListener('storage', synchronize);
+    updateProgress((current) => current);
+    return () => window.removeEventListener('storage', synchronize);
+  }, [updateProgress]);
 
   const finishTask = useCallback((day: number, task: ChallengeTaskId) => {
-    setProgress((current) => completeTask(current, day, task, new Date().toISOString()));
-  }, []);
+    updateProgress((current) => completeTask(current, day, task, new Date().toISOString()));
+  }, [updateProgress]);
 
   const saveAnswer = useCallback((day: number, correct: boolean) => {
-    setProgress((current) => recordAnswer(current, day, correct));
-  }, []);
+    updateProgress((current) => recordAnswer(current, day, correct));
+  }, [updateProgress]);
 
   return { progress, finishTask, saveAnswer };
 };

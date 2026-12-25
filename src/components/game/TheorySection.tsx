@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { Volume2, BookOpen, Lightbulb, ArrowRight, Play, X } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
+import { useManagedTimeouts } from '../../hooks/useManagedTimeouts';
 import { useAudioPlayer } from '../../hooks/useAudioPlayer';
 import { getFrequency, getMidiNoteName } from '../../utils/musicTheory';
 import { useNavigate } from 'react-router-dom';
@@ -35,6 +36,7 @@ interface TheorySectionProps {
 
 export const TheorySection = ({ theory, onComplete, lessonName }: TheorySectionProps) => {
   const navigate = useNavigate();
+  const { schedule, clearAll } = useManagedTimeouts();
   const { playNote, isReady } = useAudioPlayer();
   const [playingIndex, setPlayingIndex] = useState<number | null>(null);
 
@@ -42,6 +44,7 @@ export const TheorySection = ({ theory, onComplete, lessonName }: TheorySectionP
   const handlePlayExample = useCallback((example: AudioExample, index: number) => {
     if (!isReady) return;
     
+    clearAll();
     setPlayingIndex(index);
     
     if (example.chordType) {
@@ -53,13 +56,13 @@ export const TheorySection = ({ theory, onComplete, lessonName }: TheorySectionP
         case 'dim': intervals = [0, 3, 6]; break;
         case 'aug': intervals = [0, 4, 8]; break;
       }
-      intervals.forEach(interval => {
-        playNote(getFrequency(example.midi + interval));
+      intervals.forEach((interval, voice) => {
+        playNote(getFrequency(example.midi + interval), 1.5, undefined, undefined, voice > 0);
       });
     } else if (example.secondMidi !== undefined) {
       // 音程播放
       playNote(getFrequency(example.midi));
-      setTimeout(() => {
+      schedule(() => {
         playNote(getFrequency(example.secondMidi!));
       }, 600);
     } else {
@@ -68,8 +71,8 @@ export const TheorySection = ({ theory, onComplete, lessonName }: TheorySectionP
     }
     
     // 重置播放状态
-    setTimeout(() => setPlayingIndex(null), 1500);
-  }, [isReady, playNote]);
+    schedule(() => setPlayingIndex(null), 1500);
+  }, [isReady, playNote, clearAll, schedule]);
 
   // 解析简单的 Markdown 格式
   const renderContent = (content: string) => {

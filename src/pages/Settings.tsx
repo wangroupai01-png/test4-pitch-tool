@@ -1,5 +1,5 @@
-import { useState, useRef, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useState, useRef } from 'react';
+import { Navigate, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ArrowLeft, User, Check, X, Upload, Volume2 } from 'lucide-react';
 import { Card } from '../components/ui/Card';
@@ -9,7 +9,7 @@ import { supabase } from '../lib/supabase';
 import { 
   INSTRUMENTS, 
   type InstrumentId, 
-  getCurrentInstrument, 
+  useCurrentInstrument,
   setCurrentInstrument, 
   preloadInstrument 
 } from '../hooks/useAudioPlayer';
@@ -107,36 +107,30 @@ const PRESET_AVATARS = [
 ];
 
 export const Settings = () => {
+  const { user, isLoading } = useUserStore();
+  if (isLoading) return <div role="status" className="p-8 text-center">正在加载资料…</div>;
+  if (!user) return <Navigate to="/profile" replace />;
+  return <SettingsForm key={user.id} />;
+};
+
+const SettingsForm = () => {
   const navigate = useNavigate();
   const { user, profile, refreshProfile } = useUserStore();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { playNote } = useAudioPlayer();
   
-  const [username, setUsername] = useState(profile?.username || '');
-  const [selectedAvatar, setSelectedAvatar] = useState<number | null>(
-    profile?.avatar_url?.startsWith('preset:') 
-      ? parseInt(profile.avatar_url.replace('preset:', '')) 
-      : null
-  );
-  const [customAvatarUrl, setCustomAvatarUrl] = useState<string | null>(
-    profile?.avatar_url && !profile.avatar_url.startsWith('preset:') 
-      ? profile.avatar_url 
-      : null
-  );
+  // Keep late profile refreshes separate from the fields the user actually edited.
+  const [draftName, setUsername] = useState<string>();
+  const [draftAvatar, setAvatar] = useState<string>();
+  const username = draftName ?? profile?.username ?? '';
+  const avatar = draftAvatar ?? profile?.avatar_url;
+  const selectedAvatar = avatar?.startsWith('preset:') ? Number(avatar.slice(7)) : null;
+  const customAvatarUrl = selectedAvatar === null ? avatar : null;
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-  const [selectedInstrument, setSelectedInstrument] = useState<InstrumentId>(getCurrentInstrument());
+  const selectedInstrument = useCurrentInstrument();
   const [loadingInstrument, setLoadingInstrument] = useState<InstrumentId | null>(null);
-
-  // 从本地存储加载乐器偏好
-  useEffect(() => {
-    const savedInstrument = localStorage.getItem('preferredInstrument') as InstrumentId | null;
-    if (savedInstrument && INSTRUMENTS[savedInstrument]) {
-      setSelectedInstrument(savedInstrument);
-      setCurrentInstrument(savedInstrument);
-    }
-  }, []);
 
   // 按类别分组乐器
   const instrumentsByCategory = Object.entries(INSTRUMENTS).reduce((acc, [id, info]) => {
@@ -177,18 +171,11 @@ export const Settings = () => {
 
   // 选择乐器
   const handleSelectInstrument = async (instrumentId: InstrumentId) => {
-    setSelectedInstrument(instrumentId);
     setCurrentInstrument(instrumentId);
-    localStorage.setItem('preferredInstrument', instrumentId);
     
     // 预加载所选乐器的音色
     await preloadInstrument(instrumentId);
   };
-
-  if (!user) {
-    navigate('/profile');
-    return null;
-  }
 
   const handleSave = async () => {
     if (!user) return;
@@ -197,32 +184,25 @@ export const Settings = () => {
     setMessage(null);
     
     try {
-      let avatarUrl = profile?.avatar_url;
-      
-      if (selectedAvatar !== null) {
-        avatarUrl = `preset:${selectedAvatar}`;
-      } else if (customAvatarUrl) {
-        avatarUrl = customAvatarUrl;
+      const fields = {
+        ...(draftName !== undefined && { username: draftName.trim() || null }),
+        ...(draftAvatar !== undefined && { avatar_url: draftAvatar }),
+      };
+      if (Object.keys(fields).length === 0) {
+        navigate('/profile');
+        return;
       }
-      
-      const { error } = await supabase
-        .from('profiles')
-        .upsert({
-          id: user.id,
-          username: username.trim() || null,
-          avatar_url: avatarUrl,
-          updated_at: new Date().toISOString(),
-        }, { onConflict: 'id' });
-      
+      const { error } = await supabase.from('profiles').upsert({
+        id: user.id, ...fields, updated_at: new Date().toISOString(),
+      }, { onConflict: 'id' });
+
       if (error) {
         console.error('[Settings] Error saving:', error);
         setMessage({ type: 'error', text: '保存失败，请重试' });
       } else {
         setMessage({ type: 'success', text: '保存成功！' });
         await refreshProfile();
-        setTimeout(() => {
-          navigate('/profile');
-        }, 1000);
+        navigate('/profile');
       }
     } catch (err) {
       console.error('[Settings] Error:', err);
@@ -277,8 +257,7 @@ export const Settings = () => {
         .from('avatars')
         .getPublicUrl(filePath);
       
-      setCustomAvatarUrl(publicUrl);
-      setSelectedAvatar(null);
+      setAvatar(publicUrl);
       setMessage({ type: 'success', text: '上传成功！' });
     } catch (err) {
       console.error('[Settings] Upload error:', err);
@@ -388,8 +367,7 @@ export const Settings = () => {
                   <Button
                     variant="outline"
                     onClick={() => {
-                      setCustomAvatarUrl(null);
-                      setSelectedAvatar(1);
+                      setAvatar('preset:1');
                     }}
                     className="flex items-center gap-2"
                   >
@@ -419,8 +397,7 @@ export const Settings = () => {
                 whileHover={{ scale: 1.1 }}
                 whileTap={{ scale: 0.95 }}
                 onClick={() => {
-                  setSelectedAvatar(avatar.id);
-                  setCustomAvatarUrl(null);
+                  setAvatar('preset:' + avatar.id);
                 }}
                 className={`
                   aspect-square rounded-xl overflow-hidden border-3 transition-all relative
@@ -523,7 +500,7 @@ export const Settings = () => {
         <Button
           className="w-full py-4 text-lg"
           onClick={handleSave}
-          disabled={saving}
+          disabled={saving || uploading}
         >
           {saving ? (
             <MotionDiv className="flex items-center justify-center gap-2">

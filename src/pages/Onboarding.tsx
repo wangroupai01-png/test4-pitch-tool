@@ -1,7 +1,9 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useEffectEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Music, Headphones, Target, Sparkles, Volume2, Check, ChevronRight } from 'lucide-react';
+import { onboardingFields, recommendation } from '../utils/onboarding';
+import { useManagedTimeouts } from '../hooks/useManagedTimeouts';
 import { Button } from '../components/ui/Button';
 import { useAudioPlayer } from '../hooks/useAudioPlayer';
 import { supabase } from '../lib/supabase';
@@ -12,16 +14,6 @@ const MotionDiv = motion.div as any;
 const MotionH1 = motion.h1 as any;
 const MotionP = motion.p as any;
 const MotionButton = motion.button as any;
-
-// 能力等级映射
-const ABILITY_LEVELS = {
-  0: { level: '完全新手', skill: 'single_note_1', message: '从零开始，稳扎稳打' },
-  1: { level: '初级', skill: 'single_note_1', message: '有基础概念，继续加油' },
-  2: { level: '入门', skill: 'single_note_1', message: '音感不错，可以快速进步' },
-  3: { level: '中级', skill: 'interval_basic', message: '有一定基础，挑战音程吧' },
-  4: { level: '进阶', skill: 'fast_recognition', message: '很棒！试试限时挑战' },
-  5: { level: '高级', skill: 'complex_intervals', message: '专业水准，直接进阶' },
-};
 
 // 能力测试题目
 const TEST_QUESTIONS = [
@@ -112,24 +104,27 @@ export const Onboarding = () => {
   const [isPlaying, setIsPlaying] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
-  // 播放音符
-  const handlePlayNote = useCallback(async (midi: number) => {
+  const [saveError, setSaveError] = useState(false);
+  const { schedule } = useManagedTimeouts();
+
+  const handlePlayNote = async (midi: number) => {
     if (isPlaying) return;
     setIsPlaying(true);
     const freq = midiToFrequency(midi);
     await playNote(freq, 1.2);
-    setTimeout(() => setIsPlaying(false), 1200);
-  }, [playNote, isPlaying]);
+    schedule(() => setIsPlaying(false), 1200);
+  };
+  const playPrompt = useEffectEvent((midi: number) => { void handlePlayNote(midi); });
 
   // 自动播放当前题目
   useEffect(() => {
     if (step === 'test' && currentQuestion < TEST_QUESTIONS.length) {
       const timer = setTimeout(() => {
-        handlePlayNote(TEST_QUESTIONS[currentQuestion].targetMidi);
+        playPrompt(TEST_QUESTIONS[currentQuestion].targetMidi);
       }, 500);
       return () => clearTimeout(timer);
     }
-  }, [step, currentQuestion, handlePlayNote]);
+  }, [step, currentQuestion]);
 
   // 选择答案
   const handleSelectAnswer = (midi: number) => {
@@ -143,7 +138,7 @@ export const Onboarding = () => {
     setShowFeedback(true);
     
     // 延迟进入下一题
-    setTimeout(() => {
+    schedule(() => {
       if (currentQuestion < TEST_QUESTIONS.length - 1) {
         setCurrentQuestion(prev => prev + 1);
         setSelectedAnswer(null);
@@ -154,80 +149,43 @@ export const Onboarding = () => {
     }, 1000);
   };
 
-  // 获取能力等级信息
-  const getAbilityInfo = () => {
-    const scoreKey = Math.min(score, 5) as keyof typeof ABILITY_LEVELS;
-    return ABILITY_LEVELS[scoreKey];
-  };
-
-  // 保存引导状态并跳转
-  const handleComplete = async () => {
+  const ability = recommendation(score);
+  const finish = async (skipped: boolean) => {
+    if (isSaving) return;
     setIsSaving(true);
-    
-    const abilityInfo = getAbilityInfo();
-    
-    if (user) {
-      try {
-        // 保存到数据库
-        await supabase.from('user_onboarding').upsert({
+    setSaveError(false);
+    try {
+      const fields = onboardingFields(score, dailyGoal);
+      if (user) {
+        const { error } = await supabase.from('user_onboarding').upsert({
           user_id: user.id,
           onboarding_completed: true,
-          ability_test_score: score,
-          ability_level: score <= 2 ? 'beginner' : score <= 4 ? 'intermediate' : 'advanced',
-          recommended_skill: abilityInfo.skill,
-          daily_goal_minutes: dailyGoal,
-          onboarding_step: 4,
-        }, {
-          onConflict: 'user_id',
-        });
-      } catch (error) {
-        console.error('Failed to save onboarding:', error);
+          onboarding_completed_at: new Date().toISOString(),
+          ...(skipped ? { onboarding_step: 0 } : fields),
+        }, { onConflict: 'user_id' });
+        if (error) throw error;
+      } else {
+        if (!skipped) {
+          localStorage.setItem('onboarding_ability_level', fields.ability_level);
+          localStorage.setItem('onboarding_ability_score', String(score));
+          localStorage.setItem('onboarding_data', JSON.stringify({
+            score, dailyGoal, recommendedSkill: ability.skill,
+          }));
+        }
+        localStorage.setItem('onboarding_completed', 'true');
       }
-    } else {
-      // 游客模式：保存到本地（登录后会同步到数据库）
-      localStorage.setItem('onboarding_completed', 'true');
-      localStorage.setItem('onboarding_ability_level', abilityInfo.level);
-      localStorage.setItem('onboarding_ability_score', score.toString());
-      localStorage.setItem('onboarding_data', JSON.stringify({
-        score,
-        dailyGoal,
-        recommendedSkill: abilityInfo.skill,
-      }));
+      setOnboardingCompleted();
+      navigate('/learn', { replace: true });
+    } catch {
+      setSaveError(true);
+    } finally {
+      setIsSaving(false);
     }
-    
-    setIsSaving(false);
-    
-    // 更新全局状态
-    setOnboardingCompleted();
-    
-    // 跳转到首页（学习中心）
-    navigate('/learn');
-  };
-
-  // 跳过引导
-  const handleSkip = async () => {
-    if (user) {
-      try {
-        await supabase.from('user_onboarding').upsert({
-          user_id: user.id,
-          onboarding_completed: true,
-          onboarding_step: 0, // 表示跳过
-        }, {
-          onConflict: 'user_id',
-        });
-      } catch (error) {
-        console.error('Failed to save skip:', error);
-      }
-    } else {
-      localStorage.setItem('onboarding_completed', 'true');
-    }
-    // 更新全局状态
-    setOnboardingCompleted();
-    navigate('/learn');
   };
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-primary/10 via-light-bg to-secondary/10 flex items-center justify-center p-4">
+      {saveError && <div role="alert" className="fixed top-4 z-50 rounded-xl border-2 border-dark bg-white p-3 font-bold text-red-700">引导设置保存失败，请检查网络后重试。</div>}
       <AnimatePresence mode="wait">
         {/* Step 1: 欢迎页 */}
         {step === 'welcome' && (
@@ -280,7 +238,7 @@ export const Onboarding = () => {
               </Button>
               
               <button
-                onClick={handleSkip}
+                disabled={isSaving} onClick={() => finish(true)}
                 className="text-dark/50 hover:text-dark text-sm transition-colors"
               >
                 跳过引导，直接开始
@@ -402,7 +360,7 @@ export const Onboarding = () => {
             {/* 等级徽章 */}
             <div className="inline-flex items-center gap-2 bg-primary text-white px-4 py-2 rounded-full font-bold text-lg mb-4">
               <span>🎵</span>
-              <span>{getAbilityInfo().level}</span>
+              <span>{ability.level}</span>
             </div>
             
             {/* 得分详情 */}
@@ -427,11 +385,11 @@ export const Onboarding = () => {
             <div className="bg-primary/10 rounded-xl p-4 mb-6 text-left">
               <p className="text-sm text-dark/60 mb-1">💡 专属学习建议</p>
               <p className="text-dark font-medium mb-2">
-                {getAbilityInfo().message}
+                {ability.message}
               </p>
               <div className="flex items-center gap-2 text-primary">
                 <Music className="w-4 h-4" />
-                <span className="font-bold text-sm">推荐从「单音识别」开始学习</span>
+                <span className="font-bold text-sm">推荐课程「{ability.name}」</span>
               </div>
             </div>
             
@@ -495,7 +453,7 @@ export const Onboarding = () => {
             </div>
             
             <Button
-              onClick={handleComplete}
+              onClick={() => finish(false)}
               disabled={isSaving}
               className="w-full py-4 text-lg"
             >

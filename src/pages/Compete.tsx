@@ -33,13 +33,13 @@ export const Compete = () => {
   const getDailyChallenge = () => {
     const day = new Date().getDay();
     const challenges = [
-      { type: '自由挑战', desc: '随机类型', icon: '🎲' },  // 周日
-      { type: '听音辨位', desc: '10题单音识别', icon: '🎧' },  // 周一
-      { type: '哼唱挑战', desc: '5个目标音', icon: '🎤' },  // 周二
-      { type: '音程识别', desc: '10题音程题', icon: '🎵' },  // 周三
-      { type: '混合挑战', desc: '听+唱混合', icon: '🎼' },  // 周四
-      { type: '极速挑战', desc: '限时30秒', icon: '⚡' },  // 周五
-      { type: '高难挑战', desc: '扩展音域', icon: '🔥' },  // 周六
+      { type: '自由挑战', desc: '10题随机听辨、音程或跟唱', icon: '🎲' },
+      { type: '听音辨位', desc: '10题单音识别', icon: '🎧' },
+      { type: '哼唱挑战', desc: '5个目标音，需要麦克风', icon: '🎤' },
+      { type: '音程识别', desc: '10题基础音程听辨', icon: '🎵' },
+      { type: '混合挑战', desc: '5题听辨 + 5题跟唱', icon: '🎼' },
+      { type: '极速挑战', desc: '8题单音识别，限时30秒', icon: '⚡' },
+      { type: '高难挑战', desc: '15题，扩展音域', icon: '🔥' },
     ];
     return challenges[day];
   };
@@ -128,11 +128,11 @@ export const Compete = () => {
             <div className="mt-5 pt-5 border-t-3 border-slate-100 flex items-center justify-between">
               <span className="text-slate-500 font-bold flex items-center gap-2">
                 <Trophy className="w-4 h-4" />
-                完成奖励
+                每日首次完成奖励
               </span>
               <div className="flex items-center gap-3">
                 <span className="font-black text-primary bg-primary/10 px-3 py-1 rounded-full border-2 border-primary/30">+50 XP</span>
-                <span className="font-black text-accent bg-accent/10 px-3 py-1 rounded-full border-2 border-accent/30">前10名 ×2</span>
+
               </div>
             </div>
           </div>

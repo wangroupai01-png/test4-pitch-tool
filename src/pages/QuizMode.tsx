@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -12,6 +12,7 @@ import { useUserStore } from '../store/useUserStore';
 import { supabase } from '../lib/supabase';
 import { settleGameScore } from '../services/settlementService';
 import { ShareButton } from '../components/ui/ShareButton';
+import { useManagedTimeouts } from '../hooks/useManagedTimeouts';
 
 const MotionDiv = motion.div as any;
 
@@ -55,6 +56,13 @@ export const QuizMode = () => {
   const [currentQuestion, setCurrentQuestion] = useState(0);
   const [timeLeft, setTimeLeft] = useState(0);
   const [correctAnswers, setCorrectAnswers] = useState(0);
+  const [answeredCount, setAnsweredCount] = useState(0);
+  const questionRef = useRef(0);
+  const statusRef = useRef<GameStatus>('idle');
+  const gameCountedRef = useRef(false);
+  const bestStreakRef = useRef(0);
+  const timeoutHandlerRef = useRef<(question: number) => void>(() => {});
+  const { schedule, clearAll } = useManagedTimeouts();
   
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   
@@ -88,6 +96,11 @@ export const QuizMode = () => {
   const saveScore = async (finalScore: number, _finalStreak: number, countGame = false) => {
     if (isGuest) {
       if (countGame) updateGuestScore('quiz', finalScore, 1, _finalStreak);
+      else useUserStore.setState((state) => ({ guestData: {
+        ...state.guestData,
+        quizHighScore: Math.max(state.guestData.quizHighScore, finalScore),
+        quizBestStreak: Math.max(state.guestData.quizBestStreak, _finalStreak),
+      } }));
       if (finalScore > bestScore) {
         setBestScore(finalScore);
       }
@@ -99,11 +112,7 @@ export const QuizMode = () => {
       return;
     }
 
-    // Skip saving if score is 0
-    if (finalScore === 0) {
-      console.log('[QuizMode] Score is 0, skipping save');
-      return;
-    }
+    if (finalScore === 0 && !countGame) return;
 
     try {
       const result = await settleGameScore('quiz', finalScore, 1, countGame);
@@ -113,144 +122,127 @@ export const QuizMode = () => {
     }
   };
 
-  // 清除计时器
-  const clearTimer = () => {
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
+  const clearTimer = useCallback(() => {
+    if (timerRef.current) clearInterval(timerRef.current);
+    timerRef.current = null;
+  }, []);
+
+  useEffect(() => () => { clearTimer(); clearAll(); }, [clearTimer, clearAll]);
+
+  const changeStatus = (next: GameStatus) => {
+    statusRef.current = next;
+    setStatus(next);
   };
 
-  // 开始新游戏
-  const startGame = () => {
-    setScore(0);
-    setStreak(0);
-    setCurrentQuestion(0);
-    setCorrectAnswers(0);
-    startNewRound();
+  const finishGame = (finalScore = score, finalStreak = bestStreakRef.current) => {
+    if (gameCountedRef.current) return;
+    gameCountedRef.current = true;
+    clearTimer();
+    clearAll();
+    changeStatus('gameover');
+    void saveScore(finalScore, finalStreak, true);
   };
 
   const startNewRound = () => {
     clearTimer();
+    clearAll();
+    const question = ++questionRef.current;
     const note = getRandomNote(MIN_MIDI, MAX_MIDI);
     setTargetNote(note);
     setSelectedNote(null);
-    setCurrentQuestion(prev => prev + 1);
-    setStatus('playing');
-    
-    // Small delay to allow state update before playing
-    setTimeout(() => {
+    setCurrentQuestion(question);
+    changeStatus('playing');
+    schedule(() => {
       playTargetNote(note);
-      setStatus('guessing');
-      
-      // 如果有时间限制，启动计时器
+      changeStatus('guessing');
       if (timeLimit > 0) {
-        setTimeLeft(timeLimit);
+        let remaining = timeLimit;
+        setTimeLeft(remaining);
         timerRef.current = setInterval(() => {
-          setTimeLeft(prev => {
-            if (prev <= 1) {
-              clearTimer();
-              // 时间到，自动判错
-              handleTimeout();
-              return 0;
-            }
-            return prev - 1;
-          });
+          remaining -= 1;
+          setTimeLeft(remaining);
+          if (remaining <= 0) {
+            clearTimer();
+            timeoutHandlerRef.current(question);
+          }
         }, 1000);
       }
     }, 500);
   };
 
-  // 超时处理
-  const handleTimeout = () => {
-    setStatus('result');
+  const startGame = () => {
+    clearAll();
+    questionRef.current = 0;
+    gameCountedRef.current = false;
+    bestStreakRef.current = 0;
+    setScore(0);
     setStreak(0);
-    
-    // 检查是否游戏结束
-    if (questionCount > 0 && currentQuestion >= questionCount) {
-      setTimeout(() => setStatus('gameover'), 1500);
+    setCorrectAnswers(0);
+    setAnsweredCount(0);
+    startNewRound();
+  };
+
+  timeoutHandlerRef.current = (question) => {
+    if (statusRef.current !== 'guessing' || question !== questionRef.current) return;
+    changeStatus('result');
+    setSelectedNote(null);
+    setStreak(0);
+    setAnsweredCount((count) => count + 1);
+    if (questionCount > 0 && question >= questionCount) {
+      schedule(() => finishGame(), 1500);
     }
   };
 
   const playTargetNote = (note: number = targetNote!) => {
-    if (!note) return;
-    const freq = getFrequency(note);
-    playNote(freq, 1.2, 'sine');
+    if (note === null) return;
+    void playNote(getFrequency(note), 1.2, 'sine');
   };
 
   const handleNoteClick = (midi: number) => {
-    if (status !== 'guessing') return;
-    
+    if (statusRef.current !== 'guessing') return;
     clearTimer();
     setSelectedNote(midi);
-    setStatus('result');
-    
-    // Play the clicked note
-    playNote(getFrequency(midi), 0.4, 'sine');
-
+    changeStatus('result');
+    setAnsweredCount((count) => count + 1);
+    void playNote(getFrequency(midi), 0.4, 'sine');
     const isCorrect = midi === targetNote;
-    
+    const newScore = isCorrect ? score + 10 + streak * 2 : score;
+    const newStreak = isCorrect ? streak + 1 : 0;
     if (isCorrect) {
-      // Correct
-      const newScore = score + 10 + (streak * 2);
-      const newStreak = streak + 1;
       setScore(newScore);
-      setStreak(newStreak);
-      setCorrectAnswers(prev => prev + 1);
-      
-      // Save score
-      void saveScore(
-        newScore,
-        newStreak,
-        questionCount > 0 && currentQuestion >= questionCount,
-      );
-      
-      confetti({
-        particleCount: 100,
-        spread: 70,
-        origin: { y: 0.6 },
-        colors: ['#7F5AF0', '#2CB67D', '#FF8906']
-      });
-    } else {
-      // Wrong - game essentially "ends" this streak, save score
-      void saveScore(
-        score,
-        streak,
-        questionCount > 0 && currentQuestion >= questionCount,
-      );
-      setStreak(0);
+      setCorrectAnswers((count) => count + 1);
+      confetti({ particleCount: 100, spread: 70, origin: { y: 0.6 }, colors: ['#7F5AF0', '#2CB67D', '#FF8906'] });
     }
-    
-    // 检查是否游戏结束（有限题目模式）
-    if (questionCount > 0 && currentQuestion >= questionCount) {
-      setTimeout(() => setStatus('gameover'), 1500);
+    setStreak(newStreak);
+    bestStreakRef.current = Math.max(bestStreakRef.current, newStreak);
+    void saveScore(newScore, bestStreakRef.current);
+    if (questionCount > 0 && questionRef.current >= questionCount) {
+      schedule(() => finishGame(newScore), 1500);
     }
   };
-  
-  // 返回配置页面
+
   const goToConfig = () => {
     clearTimer();
-    setStatus('config');
+    clearAll();
+    changeStatus('config');
   };
-  
-  // 重新开始 (可通过返回按钮重置)
-  const _restartGame = () => {
-    clearTimer();
-    setStatus('idle');
-  };
-  void _restartGame; // 保留备用
 
   return (
     <div className="min-h-screen bg-light-bg text-dark p-3 md:p-6 flex flex-col font-sans overflow-x-hidden">
       {/* Header */}
       <header className="flex justify-between items-center mb-4 md:mb-8 max-w-6xl mx-auto w-full gap-2">
         <Link to="/practice">
-          <Button variant="ghost" size="sm" className="shrink-0">
+          <Button variant="ghost" size="sm" className="shrink-0" onClick={() => {
+            if (['playing', 'guessing', 'result'].includes(statusRef.current)) finishGame();
+          }}>
             <ArrowLeft className="w-4 h-4 md:w-5 md:h-5 mr-1 md:mr-2" />
             <span className="hidden sm:inline">返回</span>
           </Button>
         </Link>
         <div className="flex gap-2 md:gap-4 items-center">
+          {questionCount === 0 && ['playing', 'guessing', 'result'].includes(status) && (
+            <Button size="sm" variant="outline" onClick={() => finishGame()}>结束练习</Button>
+          )}
           {/* 限时显示 */}
           {timeLimit > 0 && status === 'guessing' && (
             <Card className={`!p-2 md:!p-3 !py-1 md:!py-2 flex items-center gap-1 md:gap-2 ${
@@ -301,7 +293,7 @@ export const QuizMode = () => {
                        <h2 className="text-2xl md:text-4xl font-black mb-4 md:mb-6">🎧 听音辨位</h2>
                        <p className="text-slate-500 mb-6">听音符，在钢琴上找到它的位置</p>
                        <div className="flex flex-col sm:flex-row gap-3 justify-center">
-                         <Button size="lg" onClick={() => setStatus('config')} variant="outline" className="px-6 py-4">
+                         <Button size="lg" onClick={goToConfig} variant="outline" className="px-6 py-4">
                            <Settings className="w-5 h-5 mr-2" />
                            游戏设置
                          </Button>
@@ -377,7 +369,7 @@ export const QuizMode = () => {
                        </div>
                        
                        <div className="flex gap-3">
-                         <Button variant="outline" onClick={() => setStatus('idle')} className="flex-1 py-4">
+                         <Button variant="outline" onClick={() => changeStatus('idle')} className="flex-1 py-4">
                            返回
                          </Button>
                          <Button onClick={startGame} className="flex-1 py-4">
@@ -396,7 +388,7 @@ export const QuizMode = () => {
                              <p className="text-sm font-bold text-slate-500">总得分</p>
                            </div>
                            <div className="bg-secondary/10 rounded-xl p-4 border-2 border-secondary">
-                             <p className="text-3xl font-black text-secondary">{correctAnswers}/{questionCount}</p>
+                             <p className="text-3xl font-black text-secondary">{correctAnswers}/{questionCount || answeredCount}</p>
                              <p className="text-sm font-bold text-slate-500">正确率</p>
                            </div>
                          </div>
@@ -457,7 +449,7 @@ export const QuizMode = () => {
                           <Frown className="w-8 h-8 md:w-10 md:h-10 shrink-0 text-dark" />
                           <div className="text-left text-dark min-w-0">
                             <p className="font-bold text-lg md:text-xl">哎呀！</p>
-                            <p className="opacity-90 text-sm md:text-base truncate">正确是 {getNoteName(targetNote!).fullName}，你选了 {getNoteName(selectedNote!).fullName}</p>
+                            <p className="opacity-90 text-sm md:text-base truncate">{selectedNote === null ? `时间到，正确是 ${getNoteName(targetNote!).fullName}` : `正确是 ${getNoteName(targetNote!).fullName}，你选了 ${getNoteName(selectedNote).fullName}`}</p>
                           </div>
                         </div>
                       )}

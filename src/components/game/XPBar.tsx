@@ -91,10 +91,12 @@ export const XPBar = () => {
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('focus', loadXPData);
+    window.addEventListener('mc:xp-updated', loadXPData);
 
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('focus', loadXPData);
+      window.removeEventListener('mc:xp-updated', loadXPData);
     };
   }, [loadXPData]);
 
@@ -128,7 +130,7 @@ export const XPBar = () => {
             </div>
 
             {/* 登录按钮 */}
-            <MotionDiv
+            <motion.button
               whileHover={{ scale: 1.05 }}
               whileTap={{ scale: 0.95 }}
               onClick={() => setShowAuthModal(true)}
@@ -136,7 +138,7 @@ export const XPBar = () => {
             >
               <LogIn className="w-4 h-4" />
               <span>登录</span>
-            </MotionDiv>
+            </motion.button>
 
             {/* 乐器选择器 */}
             <InstrumentSelector compact />

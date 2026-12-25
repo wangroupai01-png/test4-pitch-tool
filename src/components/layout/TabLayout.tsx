@@ -28,6 +28,7 @@ export const TabLayout: React.FC = () => {
               <NavLink
                 key={tab.path}
                 to={tab.path}
+                aria-label={tab.label}
                 className="flex-1 h-full flex items-center justify-center"
               >
                 {({ isActive }) => (

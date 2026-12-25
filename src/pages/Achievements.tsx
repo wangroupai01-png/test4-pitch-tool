@@ -23,47 +23,36 @@ interface UserAchievement {
   unlocked_at: string;
 }
 
+const categoryOrder = ['lessons_completed', 'skills_completed', 'streak_days', 'level', 'total_xp'];
+
 export const Achievements = () => {
   const { user } = useUserStore();
   const [achievements, setAchievements] = useState<Achievement[]>([]);
   const [unlockedAchievements, setUnlockedAchievements] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
 
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    loadAchievements();
-  }, [user]);
-
-  const loadAchievements = async () => {
-    try {
-      // 加载所有成就
-      const { data: achievementsData, error } = await supabase
-        .from('achievements')
-        .select('*')
-        .order('condition_type, condition_value');
-
-      if (error) {
-        console.error('[Achievements] Error loading achievements:', error);
-        return;
-      }
-
-      setAchievements(achievementsData || []);
-
-      // 如果用户已登录，加载已解锁的成就
-      if (user) {
-        const { data: userAchievements } = await supabase
-          .from('user_achievements')
-          .select('achievement_id, unlocked_at')
-          .eq('user_id', user.id);
-
-        const unlockedIds = new Set(userAchievements?.map((a: UserAchievement) => a.achievement_id) || []);
-        setUnlockedAchievements(unlockedIds);
-      }
-    } catch (err) {
-      console.error('[Achievements] Error:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
+    let stale = false;
+    setLoading(true);
+    setFailed(false);
+    const load = async () => {
+      const [all, earned] = await Promise.all([
+        supabase.from('achievements').select('*').order('condition_type').order('condition_value'),
+        user ? supabase.from('user_achievements').select('achievement_id, unlocked_at').eq('user_id', user.id)
+          : Promise.resolve({ data: [], error: null }),
+      ]);
+      if (all.error || earned.error) throw all.error || earned.error;
+      if (stale) return;
+      const visible = (all.data || []).filter(a => categoryOrder.includes(a.condition_type));
+      setAchievements(visible);
+      setUnlockedAchievements(new Set((earned.data || []).map((row: UserAchievement) => row.achievement_id)));
+    };
+    void load().catch(() => { if (!stale) setFailed(true); })
+      .finally(() => { if (!stale) setLoading(false); });
+    return () => { stale = true; };
+  }, [user, attempt]);
 
   const getCategoryLabel = (conditionType: string) => {
     switch (conditionType) {
@@ -86,8 +75,6 @@ export const Achievements = () => {
     return acc;
   }, {} as Record<string, Achievement[]>);
 
-  const categoryOrder = ['lessons_completed', 'skills_completed', 'streak_days', 'level', 'total_xp'];
-
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-light-bg pattern-grid-lg">
@@ -100,8 +87,16 @@ export const Achievements = () => {
     );
   }
 
-  const unlockedCount = unlockedAchievements.size;
+  if (failed) return (
+    <main className="mx-auto max-w-md text-center p-6 mt-10">
+      <p role="alert" className="font-bold mb-4">暂时无法加载成就，请检查网络后重试。</p>
+      <button className="font-black text-primary p-3" onClick={() => setAttempt(n => n + 1)}>重试</button>
+      <Link to="/profile" className="p-3">返回个人中心</Link>
+    </main>
+  );
+  const unlockedCount = achievements.filter(a => unlockedAchievements.has(a.id)).length;
   const totalCount = achievements.length;
+  const percent = totalCount ? Math.round(unlockedCount / totalCount * 100) : 0;
 
   return (
     <div className="min-h-screen bg-light-bg pattern-grid-lg">
@@ -136,14 +131,14 @@ export const Achievements = () => {
             <div className="flex items-center justify-between mb-3">
               <span className="font-black text-dark">成就进度</span>
               <span className="font-black text-primary">
-                {Math.round((unlockedCount / totalCount) * 100)}%
+                {percent}%
               </span>
             </div>
             <div className="h-4 bg-slate-200 rounded-full overflow-hidden border-2 border-dark">
               <MotionDiv
                 className="h-full bg-gradient-to-r from-yellow-400 to-orange-500 rounded-full"
                 initial={{ width: 0 }}
-                animate={{ width: `${(unlockedCount / totalCount) * 100}%` }}
+                animate={{ width: `${percent}%` }}
                 transition={{ duration: 0.5 }}
               />
             </div>

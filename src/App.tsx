@@ -1,11 +1,12 @@
 import { lazy, Suspense, useEffect, useState, useCallback } from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, Link, useLocation } from 'react-router-dom';
 import { TabLayout } from './components/layout/TabLayout';
 import { useUserStore } from './store/useUserStore';
 import { AchievementToast, registerAchievementCallback } from './components/game/AchievementToast';
 import { LevelUpToast, registerLevelUpCallback } from './components/game/LevelUpToast';
 import { XPBar } from './components/game/XPBar';
 
+const ResetPassword = lazy(() => import('./pages/ResetPassword').then(({ ResetPassword }) => ({ default: ResetPassword })));
 const Home = lazy(() => import('./pages/Home').then(({ Home }) => ({ default: Home })));
 const Onboarding = lazy(() => import('./pages/Onboarding').then(({ Onboarding }) => ({ default: Onboarding })));
 const FreeMode = lazy(() => import('./pages/FreeMode').then(({ FreeMode }) => ({ default: FreeMode })));
@@ -43,12 +44,11 @@ interface Achievement {
   xp_reward: number;
 }
 
-// 全局 XPBar 包装组件 - 在除了 onboarding 之外的所有页面显示
+// 在账户恢复及入门引导外展示经验进度
 const GlobalXPBar = () => {
   const location = useLocation();
   
-  // 不在 onboarding 页面显示 XPBar
-  if (location.pathname === '/onboarding') {
+  if (location.pathname === '/onboarding' || location.pathname === '/reset-password') {
     return null;
   }
   
@@ -58,7 +58,10 @@ const GlobalXPBar = () => {
 // 游客 Onboarding 检测组件
 const GuestOnboardingCheck = () => {
   const location = useLocation();
-  const { isGuest, isLoading, onboardingCompleted } = useUserStore();
+  const { isGuest, isLoading, onboardingCompleted, recoveryUserId } = useUserStore();
+  if (recoveryUserId && location.pathname !== '/reset-password') {
+    return <Navigate to="/reset-password" replace />;
+  }
   
   // 只在以下条件满足时重定向到 onboarding：
   // 1. 加载完成
@@ -78,6 +81,19 @@ const GuestOnboardingCheck = () => {
   }
   
   return null;
+};
+
+const OnboardingRetry = () => {
+  const { user, onboardingSyncFailed, checkOnboardingStatus } = useUserStore();
+  const [busy, setBusy] = useState(false);
+  if (!user || !onboardingSyncFailed) return null;
+  return <aside role="alert" className="bg-amber-100 text-center px-4 py-2">
+    学习目标尚未同步，已保留本机设置。
+    <button className="font-bold underline ml-2" disabled={busy} onClick={async () => {
+      setBusy(true);
+      try { await checkOnboardingStatus(); } finally { setBusy(false); }
+    }}>{busy ? '同步中…' : '重新同步'}</button>
+  </aside>;
 };
 
 function App() {
@@ -135,6 +151,7 @@ function App() {
         
         {/* 全局经验条 - 在所有页面顶部显示 */}
         <GlobalXPBar />
+        <OnboardingRetry />
         
         {/* 游客 Onboarding 检测 */}
         <GuestOnboardingCheck />
@@ -157,6 +174,7 @@ function App() {
           <Route path="/lesson/:lessonId" element={<LessonPage />} />
           <Route path="/achievements" element={<Achievements />} />
           <Route path="/daily-challenge" element={<DailyChallenge />} />
+          <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/review" element={<Review />} />
           <Route path="/stats" element={<Stats />} />
@@ -171,6 +189,13 @@ function App() {
           
           {/* Default redirect */}
           <Route path="/" element={<Navigate to="/learn" replace />} />
+          <Route path="*" element={
+            <main className="max-w-md mx-auto p-8 text-center">
+              <h1 className="text-2xl font-black mt-10 mb-3">没有找到这个页面</h1>
+              <p className="mb-6">链接可能已失效，请从学习中心重新进入。</p>
+              <Link className="inline-block bg-primary text-white px-5 py-3 rounded-xl font-bold border-2 border-dark shadow-neo" to="/learn">返回学习中心</Link>
+            </main>
+          } />
         </Routes>
         </Suspense>
       </div>

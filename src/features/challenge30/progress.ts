@@ -11,11 +11,51 @@ export const localDateKey = (date = new Date()) => {
 
 const defaultDay = (): DayProgress => ({ completedTasks: [], attempts: 0, correct: 0 });
 
+const validDate = (value: unknown): value is string => {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+};
+const validTimestamp = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value));
+const nonnegativeInteger = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
+
 export const normalizeProgress = (value: unknown): ChallengeProgress => {
   if (!value || typeof value !== 'object') return structuredClone(EMPTY_PROGRESS);
   const candidate = value as Partial<ChallengeProgress>;
-  if (candidate.version !== 1 || !candidate.days || !Array.isArray(candidate.rewards)) return structuredClone(EMPTY_PROGRESS);
-  return { version: 1, startedOn: typeof candidate.startedOn === 'string' ? candidate.startedOn : undefined, days: candidate.days, rewards: candidate.rewards.filter((day) => Number.isInteger(day) && day >= 1 && day <= 30) };
+  if (candidate.version !== 1) return structuredClone(EMPTY_PROGRESS);
+  const days: ChallengeProgress['days'] = {};
+  if (candidate.days && typeof candidate.days === 'object' && !Array.isArray(candidate.days)) {
+    for (const [key, raw] of Object.entries(candidate.days)) {
+      if (!/^(?:[1-9]|[12]\d|30)$/.test(key) || !raw || typeof raw !== 'object') continue;
+      const attempts = nonnegativeInteger(raw.attempts);
+      const completedAt = validTimestamp(raw.completedAt) ? raw.completedAt : undefined;
+      const tasks = Array.isArray(raw.completedTasks) ? raw.completedTasks : [];
+      days[key] = {
+        completedTasks: completedAt ? [...TASK_ORDER] : TASK_ORDER.filter((task) => tasks.includes(task)),
+        attempts,
+        correct: Math.min(attempts, nonnegativeInteger(raw.correct)),
+        ...(validTimestamp(raw.startedAt) ? { startedAt: raw.startedAt } : {}),
+        ...(completedAt ? { completedAt } : {}),
+      };
+    }
+  }
+  const rewards = [...new Set([
+    ...(Array.isArray(candidate.rewards) ? candidate.rewards.filter((day) => Number.isInteger(day) && day >= 1 && day <= 30) : []),
+    ...Object.entries(days).filter(([, day]) => day.completedAt).map(([key]) => Number(key)),
+  ])].sort((a, b) => a - b);
+  const firstStarted = Object.entries(days).flatMap(([key, day]) => {
+    const timestamp = day.startedAt || day.completedAt;
+    if (!timestamp) return [];
+    const inferredStart = new Date(timestamp);
+    inferredStart.setDate(inferredStart.getDate() - (Number(key) - 1));
+    return [localDateKey(inferredStart)];
+  }).sort()[0];
+  return {
+    version: 1,
+    ...(validDate(candidate.startedOn) ? { startedOn: candidate.startedOn } : firstStarted ? { startedOn: firstStarted } : {}),
+    days,
+    rewards,
+  };
 };
 
 export const getDayProgress = (progress: ChallengeProgress, day: number): DayProgress => progress.days[String(day)] || defaultDay();
@@ -39,7 +79,7 @@ export const resolveSelectedDay = (requestedDay: number | null, unlockedDay: num
 };
 
 export const completeTask = (progress: ChallengeProgress, day: number, task: ChallengeTaskId, timestamp: string, today = localDateKey()): ChallengeProgress => {
-  if (day > getUnlockedDay(progress)) return progress;
+  if (!Number.isInteger(day) || day < 1 || day > getUnlockedDay(progress, today)) return progress;
   const current = getDayProgress(progress, day);
   const taskIndex = TASK_ORDER.indexOf(task);
   const previousComplete = taskIndex === 0 || current.completedTasks.includes(TASK_ORDER[taskIndex - 1]);

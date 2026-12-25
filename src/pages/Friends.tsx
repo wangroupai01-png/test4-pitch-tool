@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
+import { useManagedTimeouts } from '../hooks/useManagedTimeouts';
 import { useUserStore } from '../store/useUserStore';
 import {
   searchUsers,
@@ -41,6 +42,7 @@ type TabType = 'friends' | 'requests' | 'pk';
 
 export const Friends = () => {
   const navigate = useNavigate();
+  const { schedule } = useManagedTimeouts();
   const { user, isGuest } = useUserStore();
   const [activeTab, setActiveTab] = useState<TabType>('friends');
   const [friends, setFriends] = useState<FriendInfo[]>([]);
@@ -51,21 +53,15 @@ export const Friends = () => {
   const [isSearching, setIsSearching] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-
-  useEffect(() => {
-    if (user && !isGuest) {
-      loadData();
-    } else {
-      setLoading(false);
-    }
-  }, [user, isGuest]);
 
   const loadData = useCallback(async () => {
     if (!user) return;
     
     setLoading(true);
+    setLoadError(null);
     try {
       const [friendsData, requestsData, challengesData] = await Promise.all([
         getFriendList(user.id),
@@ -77,11 +73,17 @@ export const Friends = () => {
       setPendingRequests(requestsData);
       setChallenges(challengesData);
     } catch (err) {
+      setLoadError('好友资料加载失败，请检查网络后重试。');
       console.error('Error loading friends data:', err);
     } finally {
       setLoading(false);
     }
   }, [user]);
+
+  useEffect(() => {
+    if (user && !isGuest) void loadData();
+    else setLoading(false);
+  }, [user, isGuest, loadData]);
 
   const handleSearch = async () => {
     if (!user || searchTerm.length < 2) return;
@@ -91,6 +93,8 @@ export const Friends = () => {
       const results = await searchUsers(searchTerm, user.id);
       setSearchResults(results);
     } catch (err) {
+      setMessage({ type: 'error', text: '搜索失败，请稍后重试' });
+      setSearchResults([]);
       console.error('Error searching users:', err);
     } finally {
       setIsSearching(false);
@@ -113,7 +117,7 @@ export const Friends = () => {
     }
     
     setActionLoading(null);
-    setTimeout(() => setMessage(null), 3000);
+    schedule(() => setMessage(null), 3000);
   };
 
   const handleAcceptRequest = async (friendshipId: string) => {
@@ -128,7 +132,7 @@ export const Friends = () => {
     }
     
     setActionLoading(null);
-    setTimeout(() => setMessage(null), 3000);
+    schedule(() => setMessage(null), 3000);
   };
 
   const handleRejectRequest = async (friendshipId: string) => {
@@ -154,7 +158,7 @@ export const Friends = () => {
     }
     
     setActionLoading(null);
-    setTimeout(() => setMessage(null), 3000);
+    schedule(() => setMessage(null), 3000);
   };
 
   const handleStartPK = async (friendId: string) => {
@@ -172,7 +176,7 @@ export const Friends = () => {
     }
     
     setActionLoading(null);
-    setTimeout(() => setMessage(null), 3000);
+    schedule(() => setMessage(null), 3000);
   };
 
   const handleAcceptChallenge = async (challengeId: string) => {
@@ -422,6 +426,11 @@ export const Friends = () => {
           <Card className="!p-8 text-center">
             <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin mx-auto" />
           </Card>
+        ) : loadError ? (
+          <Card className="!p-8 text-center">
+            <p role="alert" className="mb-4 text-red-600">{loadError}</p>
+            <Button onClick={() => void loadData()}>重试</Button>
+          </Card>
         ) : (
           <>
             {/* Friends List */}
@@ -553,7 +562,8 @@ export const Friends = () => {
                   challenges.map((challenge, index) => {
                     const isChallenger = challenge.challenger_id === user?.id;
                     const opponent = isChallenger ? challenge.opponent : challenge.challenger;
-                    const isPending = challenge.status === 'pending';
+                    const isExpired = challenge.expires_at != null && Date.parse(challenge.expires_at) <= Date.now() && challenge.status !== 'completed';
+                    const isPending = challenge.status === 'pending' && !isExpired;
                     const isMyTurn = isPending && !isChallenger;
                     
                     return (
@@ -578,10 +588,12 @@ export const Friends = () => {
                                     ? 'bg-slate-100 text-slate-600'
                                     : 'bg-primary/10 text-primary'
                                 }`}>
-                                  {challenge.status === 'pending' 
+                                  {isExpired ? '已过期' : challenge.status === 'pending'
                                     ? (isChallenger ? '等待应战' : '等待你应战')
                                     : challenge.status === 'completed'
                                     ? '已结束'
+                                    : challenge.status === 'declined' ? '已拒绝'
+                                    : challenge.status === 'expired' || (challenge.expires_at && Date.parse(challenge.expires_at) <= Date.now()) ? '已过期'
                                     : '进行中'
                                   }
                                 </span>
@@ -593,6 +605,11 @@ export const Friends = () => {
                               </div>
                             </div>
                             
+                            {(['pending', 'accepted', 'in_progress', 'completed'].includes(challenge.status) && !isMyTurn && !isExpired) && (
+                              <Button onClick={() => navigate(`/pk/${challenge.id}`)}>
+                                {challenge.status === 'completed' ? '查看结果' : challenge.status === 'pending' ? '查看挑战' : '继续挑战'}
+                              </Button>
+                            )}
                             {isMyTurn && (
                               <div className="flex gap-2">
                                 <MotionButton

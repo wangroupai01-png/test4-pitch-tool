@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ArrowLeft, Volume2, Swords, Trophy, Clock, User, CheckCircle, XCircle } from 'lucide-react';
@@ -7,7 +7,8 @@ import { Button } from '../components/ui/Button';
 import { useUserStore } from '../store/useUserStore';
 import { useAudioPlayer } from '../hooks/useAudioPlayer';
 import { supabase } from '../lib/supabase';
-import { submitChallengeScore, type FriendChallenge } from '../utils/friendService';
+import { useManagedTimeouts } from '../hooks/useManagedTimeouts';
+import { submitChallengeScore, acceptChallenge, type FriendChallenge } from '../utils/friendService';
 import { getMidiNoteName, getFrequency } from '../utils/musicTheory';
 
 const MotionDiv = motion.div as any;
@@ -22,7 +23,7 @@ const PRESET_AVATARS: Record<number, { emoji: string; bg: string }> = {
   5: { emoji: '🎺', bg: 'from-yellow-400 to-amber-500' },
 };
 
-type GameState = 'loading' | 'ready' | 'playing' | 'result' | 'waiting' | 'final';
+type GameState = 'loading' | 'ready' | 'playing' | 'result' | 'waiting' | 'final' | 'pending' | 'inactive' | 'error';
 
 interface Question {
   type: string;
@@ -33,9 +34,15 @@ interface Question {
 export const FriendPK = () => {
   const { challengeId } = useParams<{ challengeId: string }>();
   const navigate = useNavigate();
-  const { user } = useUserStore();
+  const { user, isLoading } = useUserStore();
   const { playNote, isReady } = useAudioPlayer();
   
+  const { schedule } = useManagedTimeouts();
+  const requestId = useRef(0);
+  const invalidateRequests = useCallback(() => { requestId.current++; }, []);
+  const [savedScore, setSavedScore] = useState<number | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [challenge, setChallenge] = useState<FriendChallenge | null>(null);
   const [gameState, setGameState] = useState<GameState>('loading');
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
@@ -46,73 +53,62 @@ export const FriendPK = () => {
   const [opponent, setOpponent] = useState<{ username: string | null; avatar_url: string | null } | null>(null);
   const [finalResult, setFinalResult] = useState<{ winnerId: string | null; myScore: number; opponentScore: number } | null>(null);
 
-  useEffect(() => {
-    if (challengeId && user) {
-      loadChallenge();
+  const loadChallenge = useCallback(async () => {
+    if (!challengeId || !user) return;
+    const request = ++requestId.current;
+    try {
+      const { data, error } = await supabase.from('friend_challenges')
+        .select('*').eq('id', challengeId).single();
+      if (request !== requestId.current) return;
+      if (error || !data) throw new Error('挑战加载失败，请重试。');
+      if (data.challenger_id !== user.id && data.opponent_id !== user.id) {
+        throw new Error('你无法访问这个挑战。');
+      }
+      setChallenge(data);
+      const isChallenger = data.challenger_id === user.id;
+      const myScore = isChallenger ? data.challenger_score : data.opponent_score;
+      setSavedScore(myScore);
+      setSaveError(null);
+      if (data.status === 'completed') {
+        setFinalResult({ winnerId: data.winner_id, myScore: myScore ?? 0,
+          opponentScore: (isChallenger ? data.opponent_score : data.challenger_score) ?? 0 });
+        setGameState('final');
+      } else if (['declined', 'expired'].includes(data.status) ||
+        (data.expires_at && Date.parse(data.expires_at) <= Date.now())) {
+        setGameState('inactive');
+      } else if (data.status === 'pending') {
+        setGameState('pending');
+      } else if (['accepted', 'in_progress'].includes(data.status)) {
+        if (!Array.isArray(data.questions) || !data.questions.length || data.questions.some((question: Question) =>
+          !Number.isFinite(question.targetMidi) || !Array.isArray(question.options) || !question.options.includes(question.targetMidi))) {
+          throw new Error('挑战题目不完整，无法开始。');
+        }
+        setGameState(myScore != null ? 'waiting' : 'ready');
+      } else {
+        setGameState('inactive');
+      }
+      const opponentId = isChallenger ? data.opponent_id : data.challenger_id;
+      const { data: profileData } = await supabase.from('profiles')
+        .select('username, avatar_url').eq('id', opponentId).single();
+      if (request === requestId.current) setOpponent(profileData);
+    } catch (error) {
+      if (request !== requestId.current) return;
+      console.error('[FriendPK] Error loading challenge:', error);
+      setSaveError(error instanceof Error ? error.message : '挑战加载失败，请重试。');
+      setGameState('error');
     }
   }, [challengeId, user]);
 
-  const loadChallenge = async () => {
-    if (!challengeId || !user) return;
-    
-    try {
-      const { data, error } = await supabase
-        .from('friend_challenges')
-        .select('*')
-        .eq('id', challengeId)
-        .single();
-      
-      if (error || !data) {
-        console.error('[FriendPK] Error loading challenge:', error);
-        navigate('/friends');
-        return;
-      }
-      
-      setChallenge(data);
-      
-      // 获取对手信息
-      const opponentId = data.challenger_id === user.id ? data.opponent_id : data.challenger_id;
-      const { data: profileData } = await supabase
-        .from('profiles')
-        .select('username, avatar_url')
-        .eq('id', opponentId)
-        .single();
-      
-      setOpponent(profileData);
-      
-      // 检查挑战状态
-      if (data.status === 'completed') {
-        // 已完成，显示结果
-        const isChallenger = data.challenger_id === user.id;
-        setFinalResult({
-          winnerId: data.winner_id,
-          myScore: isChallenger ? data.challenger_score : data.opponent_score,
-          opponentScore: isChallenger ? data.opponent_score : data.challenger_score
-        });
-        setGameState('final');
-      } else if (data.status === 'in_progress') {
-        // 检查是否已提交分数
-        const isChallenger = data.challenger_id === user.id;
-        const myScore = isChallenger ? data.challenger_score : data.opponent_score;
-        
-        if (myScore !== null) {
-          // 已提交，等待对方
-          setGameState('waiting');
-        } else {
-          // 开始答题
-          setGameState('ready');
-        }
-      } else if (data.status === 'accepted') {
-        // 双方都已接受，开始答题
-        setGameState('ready');
-      } else {
-        setGameState('ready');
-      }
-    } catch (err) {
-      console.error('[FriendPK] Error:', err);
-      navigate('/friends');
-    }
-  };
+  useEffect(() => {
+    if (user) void loadChallenge();
+    return invalidateRequests;
+  }, [loadChallenge, user, invalidateRequests]);
+
+  useEffect(() => {
+    if (gameState !== 'waiting' && gameState !== 'pending') return;
+    const timer = setInterval(() => void loadChallenge(), 5000);
+    return () => clearInterval(timer);
+  }, [gameState, loadChallenge]);
 
   const questions: Question[] = challenge?.questions || [];
   const currentQuestion = questions[currentQuestionIndex];
@@ -141,7 +137,7 @@ export const FriendPK = () => {
     playNote(getFrequency(midi));
 
     // 延迟后进入下一题
-    setTimeout(() => {
+    schedule(() => {
       if (currentQuestionIndex < questions.length - 1) {
         setCurrentQuestionIndex(prev => prev + 1);
         setSelectedAnswer(null);
@@ -153,29 +149,26 @@ export const FriendPK = () => {
     }, 1000);
   };
 
-  const handleComplete = async (finalScore: number) => {
-    if (!challengeId || !user) return;
-    
-    const score = Math.round((finalScore / questions.length) * 100);
-    
+  const handleComplete = async (finalCorrectCount: number) => {
+    if (!challengeId || !user || saving) return;
+    const score = Math.round((finalCorrectCount / questions.length) * 100);
+    setSaving(true);
+    setSaveError(null);
+    setGameState('result');
     const result = await submitChallengeScore(challengeId, user.id, score);
-    
-    if (result.completed) {
-      // 双方都完成了
-      const isChallenger = challenge?.challenger_id === user.id;
-      setFinalResult({
-        winnerId: result.winnerId || null,
-        myScore: score,
-        opponentScore: isChallenger ? challenge?.opponent_score || 0 : challenge?.challenger_score || 0
-      });
-      setGameState('final');
-    } else {
-      // 等待对方完成
-      setGameState('waiting');
+    setSaving(false);
+    if (!result.success) {
+      setSaveError('成绩提交失败，尚未确认保存。请重试。');
+      return;
     }
+    setSavedScore(score);
+    await loadChallenge();
   };
 
   const startGame = () => {
+    setSaveError(null);
+    setSelectedAnswer(null);
+    setShowFeedback(false);
     setGameState('playing');
     setCurrentQuestionIndex(0);
     setCorrectCount(0);
@@ -213,7 +206,14 @@ export const FriendPK = () => {
     );
   };
 
-  if (gameState === 'loading') {
+  if (!user && !isLoading) {
+    return <Card className="m-4 text-center">
+      <h1 className="text-xl font-black">登录后参加好友 PK</h1>
+      <Button className="mt-4" onClick={() => navigate('/profile')}>去登录</Button>
+    </Card>;
+  }
+
+  if (gameState === 'loading' || isLoading) {
     return (
       <div className="min-h-screen bg-light-bg pattern-grid-lg flex items-center justify-center">
         <MotionDiv
@@ -248,6 +248,30 @@ export const FriendPK = () => {
       </header>
 
       <div className="p-4 max-w-2xl mx-auto">
+        {(gameState === 'error' || gameState === 'inactive' || gameState === 'pending') && (
+          <Card className="!p-8 text-center">
+            <h2 className="mb-4 text-xl font-black">
+              {gameState === 'pending' ? '等待应战' : gameState === 'inactive' ? '挑战已结束或已过期' : '暂时无法加载挑战'}
+            </h2>
+            {saveError && <p role="alert" className="mb-4 text-red-600">{saveError}</p>}
+            {gameState === 'pending' && challenge?.opponent_id === user?.id && (
+              <Button onClick={async () => {
+                if (challengeId && await acceptChallenge(challengeId)) await loadChallenge();
+                else setSaveError('应战失败，请稍后重试。');
+              }}>应战</Button>
+            )}
+            {gameState !== 'inactive' && <Button className="m-2" onClick={() => void loadChallenge()}>刷新状态</Button>}
+            <Button variant="secondary" onClick={() => navigate('/friends')}>返回好友页面</Button>
+          </Card>
+        )}
+        {gameState === 'result' && (
+          <Card className="!p-8 text-center">
+            {saving ? <p role="status">正在提交成绩…</p> : <>
+              <p role="alert" className="mb-4 text-red-600">{saveError}</p>
+              <Button onClick={() => void handleComplete(correctCount)}>重试提交</Button>
+            </>}
+          </Card>
+        )}
         {/* Ready State */}
         {gameState === 'ready' && (
           <MotionDiv
@@ -378,12 +402,13 @@ export const FriendPK = () => {
               <Clock className="w-16 h-16 mx-auto mb-4 text-primary" />
               <h2 className="text-2xl font-black text-dark mb-2">等待对手完成</h2>
               <p className="text-slate-500 font-bold mb-4">
-                你的得分：{Math.round((correctCount / questions.length) * 100)} 分
+                你的得分：{savedScore ?? Math.round((correctCount / questions.length) * 100)} 分
               </p>
               <p className="text-sm text-slate-400">
-                对方完成后会自动显示结果
+                每 5 秒更新一次，对方完成后会显示结果
               </p>
               
+              <Button className="mt-4" onClick={() => void loadChallenge()}>刷新结果</Button>
               <Button 
                 variant="secondary" 
                 className="mt-8"

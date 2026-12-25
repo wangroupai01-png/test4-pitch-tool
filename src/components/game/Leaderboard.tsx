@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Trophy, Medal, X, Crown, Loader2, Headphones, Music } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
@@ -24,13 +24,11 @@ export const Leaderboard: React.FC<LeaderboardProps> = ({ isOpen, onClose }) => 
   const [error, setError] = useState<string | null>(null);
   const [activeMode, setActiveMode] = useState<'quiz' | 'sing'>('quiz');
   
-  useEffect(() => {
-    if (isOpen) {
-      fetchLeaderboard();
-    }
-  }, [isOpen, activeMode]);
-  
-  const fetchLeaderboard = async () => {
+  const requestId = useRef(0);
+  const invalidateRequests = useCallback(() => { requestId.current++; }, []);
+
+  const fetchLeaderboard = useCallback(async () => {
+    const currentRequest = ++requestId.current;
     setLoading(true);
     setError(null);
     
@@ -45,6 +43,7 @@ export const Leaderboard: React.FC<LeaderboardProps> = ({ isOpen, onClose }) => 
         .order('best_score', { ascending: false })
         .limit(20);
       
+      if (currentRequest !== requestId.current) return;
       if (leaderboardError) {
         console.error('[Leaderboard] Supabase error:', leaderboardError);
         console.error('[Leaderboard] Error details:', JSON.stringify(leaderboardError));
@@ -97,16 +96,24 @@ export const Leaderboard: React.FC<LeaderboardProps> = ({ isOpen, onClose }) => 
         username: usernameMap.get(entry.user_id) || '匿名玩家',
       }));
       
+      if (currentRequest !== requestId.current) return;
       console.log('[Leaderboard] Setting entries:', transformedData.length);
       setEntries(transformedData);
       console.log('[Leaderboard] Successfully loaded', transformedData.length, 'entries');
     } catch (err: any) {
+      if (currentRequest !== requestId.current) return;
       console.error('[Leaderboard] Failed to fetch:', err);
       setError('网络错误，请检查网络连接');
     } finally {
-      setLoading(false);
+      if (currentRequest === requestId.current) setLoading(false);
     }
-  };
+  }, [activeMode]);
+
+  useEffect(() => {
+    if (isOpen) void fetchLeaderboard();
+    else requestId.current++;
+    return invalidateRequests;
+  }, [isOpen, fetchLeaderboard, invalidateRequests]);
   
   const MotionDiv = motion.div as any;
   

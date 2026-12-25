@@ -67,95 +67,94 @@ export const Profile = () => {
   const [, setLoading] = useState(true);
 
   useEffect(() => {
-    loadUserStats();
-  }, [user, isGuest]);
-
-  const loadUserStats = async () => {
-    console.log('[Profile] loadUserStats called:', { user: user?.id, isGuest });
-    
-    // 用 user 来判断是否登录，而不是 isGuest
-    if (!user) {
-      // 访客使用本地数据
-      setStats({
-        totalXp: (guestData.quizHighScore || 0) + (guestData.singHighScore || 0),
-        level: 1,
-        levelTitle: '音乐新手',
-        streak: 0,
-        longestStreak: 0,
-        skillsCompleted: 0,
-        lessonsCompleted: 0,
-        achievementsUnlocked: 0,
-      });
-      setLoading(false);
-      return;
-    }
-
-    try {
-      // 加载 XP
-      const { data: xpData, error: xpError } = await supabase
-        .from('user_xp')
-        .select('total_xp, current_level')
-        .eq('user_id', user.id)
-        .maybeSingle();
-      
-      console.log('[Profile] XP data:', { xpData, xpError });
-
-      // 加载等级称号
-      let levelTitle = '音乐新手';
-      if (xpData?.current_level) {
-        const { data: levelData } = await supabase
-          .from('level_config')
-          .select('title')
-          .lte('level', xpData.current_level)
-          .order('level', { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        if (levelData) levelTitle = levelData.title;
+    let stale = false;
+    const loadUserStats = async () => {
+      // 用 user 来判断是否登录，而不是 isGuest
+      if (!user) {
+        // 访客使用本地数据
+        setStats({
+          totalXp: (guestData.quizHighScore || 0) + (guestData.singHighScore || 0),
+          level: 1,
+          levelTitle: '音乐新手',
+          streak: 0,
+          longestStreak: 0,
+          skillsCompleted: 0,
+          lessonsCompleted: 0,
+          achievementsUnlocked: 0,
+        });
+        setLoading(false);
+        return;
       }
 
-      // 加载打卡
-      const { data: streakData } = await supabase
-        .from('user_streaks')
-        .select('current_streak, longest_streak')
-        .eq('user_id', user.id)
-        .maybeSingle();
+      try {
+        // 加载 XP
+        const { data: xpData, error: xpError } = await supabase
+          .from('user_xp')
+          .select('total_xp, current_level')
+          .eq('user_id', user.id)
+          .maybeSingle();
 
-      // 加载技能完成数
-      const { count: skillsCount } = await supabase
-        .from('user_skill_progress')
-        .select('*', { count: 'exact', head: true })
-        .eq('user_id', user.id)
-        .eq('status', 'completed');
+        if (xpError) throw xpError;
 
-      // 加载课程完成数
-      const { count: lessonsCount } = await supabase
-        .from('user_lesson_progress')
-        .select('*', { count: 'exact', head: true })
-        .eq('user_id', user.id)
-        .eq('status', 'completed');
+        // 加载等级称号
+        let levelTitle = '音乐新手';
+        if (xpData?.current_level) {
+          const { data: levelData } = await supabase
+            .from('level_config')
+            .select('title')
+            .lte('level', xpData.current_level)
+            .order('level', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          if (levelData) levelTitle = levelData.title;
+        }
 
-      // 加载成就数
-      const { count: achievementsCount } = await supabase
-        .from('user_achievements')
-        .select('*', { count: 'exact', head: true })
-        .eq('user_id', user.id);
+        // 加载打卡
+        const { data: streakData } = await supabase
+          .from('user_streaks')
+          .select('current_streak, longest_streak')
+          .eq('user_id', user.id)
+          .maybeSingle();
 
-      setStats({
-        totalXp: xpData?.total_xp || 0,
-        level: xpData?.current_level || 1,
-        levelTitle,
-        streak: streakData?.current_streak || 0,
-        longestStreak: streakData?.longest_streak || 0,
-        skillsCompleted: skillsCount || 0,
-        lessonsCompleted: lessonsCount || 0,
-        achievementsUnlocked: achievementsCount || 0,
-      });
-    } catch (err) {
-      console.error('[Profile] Error loading stats:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
+        // 加载技能完成数
+        const { count: skillsCount } = await supabase
+          .from('user_skill_progress')
+          .select('*', { count: 'exact', head: true })
+          .eq('user_id', user.id)
+          .eq('status', 'completed');
+
+        // 加载课程完成数
+        const { count: lessonsCount } = await supabase
+          .from('user_lesson_progress')
+          .select('*', { count: 'exact', head: true })
+          .eq('user_id', user.id)
+          .eq('status', 'completed');
+
+        // 加载成就数
+        const { data: earned } = await supabase.from('user_achievements')
+          .select('achievement_id, achievements!inner(condition_type)').eq('user_id', user.id)
+          .in('achievements.condition_type', ['lessons_completed', 'skills_completed', 'streak_days', 'level', 'total_xp']);
+        const achievementsCount = earned?.length;
+        if (stale) return;
+        setStats({
+          totalXp: xpData?.total_xp || 0,
+          level: xpData?.current_level || 1,
+          levelTitle,
+          streak: streakData?.current_streak || 0,
+          longestStreak: streakData?.longest_streak || 0,
+          skillsCompleted: skillsCount || 0,
+          lessonsCompleted: lessonsCount || 0,
+          achievementsUnlocked: achievementsCount || 0,
+        });
+      } catch (err) {
+        console.error('[Profile] Error loading stats:', err);
+      } finally {
+        if (!stale) setLoading(false);
+      }
+    };
+    void loadUserStats();
+    return () => { stale = true; };
+  }, [user, guestData]);
 
   const handleSignOut = async () => {
     await signOut();

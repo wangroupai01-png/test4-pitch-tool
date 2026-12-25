@@ -44,7 +44,7 @@ const QuizPanel = ({ title, questions, onAnswer, onComplete }: QuizPanelProps) =
     clearAll();
     question.audioMidis.forEach((midi, noteIndex) => {
       const delay = question.playTogether ? 0 : noteIndex * 650;
-      schedule(() => void playNote(getFrequency(midi), question.playTogether ? 1.3 : 0.8), delay);
+      schedule(() => void playNote(getFrequency(midi), question.playTogether ? 1.3 : 0.8, undefined, undefined, question.playTogether && noteIndex > 0), delay);
     });
   };
 
@@ -72,7 +72,7 @@ const QuizPanel = ({ title, questions, onAnswer, onComplete }: QuizPanelProps) =
       <div className="flex items-center justify-between gap-3">
         <div>
           <p className="text-xs font-black uppercase tracking-wider text-primary">{title}</p>
-          <h2 className="mt-1 text-2xl font-black">听音选出正确音高</h2>
+          <h2 className="mt-1 text-2xl font-black">听音选出正确答案</h2>
         </div>
         <span className="rounded-full border-2 border-dark bg-slate-100 px-3 py-1 text-sm font-black">{index + 1}/{questions.length}</span>
       </div>
@@ -158,7 +158,13 @@ export const Challenge30 = () => {
   const trainingDay = CHALLENGE_DAYS[selectedDay - 1];
   const dayProgress = getDayProgress(progress, selectedDay);
   const currentTask = TASK_ORDER.find((task) => !dayProgress.completedTasks.includes(task)) || 'reward';
-  const [activeTask, setActiveTask] = useState<ChallengeTaskId>(currentTask);
+  const [taskSelection, setTaskSelection] = useState<{ day: number; task: ChallengeTaskId }>({ day: selectedDay, task: currentTask });
+  const activeTask = taskSelection.day === selectedDay ? taskSelection.task : currentTask;
+  const setActiveTask = (task: ChallengeTaskId) => {
+    setTaskSelection({ day: selectedDay, task });
+    setChallengeScore(null);
+  };
+  const [reportWeek, setReportWeek] = useState<number | null>(null);
   const [view, setView] = useState<'today' | 'map' | 'report'>('today');
   const [challengeScore, setChallengeScore] = useState<number | null>(null);
   const [challengeAttempt, setChallengeAttempt] = useState(0);
@@ -173,10 +179,9 @@ export const Challenge30 = () => {
   }, [searchParams, selectedDay, setSearchParams]);
 
   useEffect(() => {
-    setActiveTask(TASK_ORDER.find((task) => !getDayProgress(progress, selectedDay).completedTasks.includes(task)) || 'reward');
     setChallengeScore(null);
     clearAll();
-  }, [clearAll, progress, selectedDay]);
+  }, [clearAll, selectedDay]);
 
   const selectDay = (day: number) => {
     if (day > unlockedDay) return;
@@ -197,7 +202,7 @@ export const Challenge30 = () => {
 
   const progressPercent = Math.round((dayProgress.completedTasks.length / TASK_ORDER.length) * 100);
   const latestReportWeek = Math.max(1, Math.min(5, Math.ceil(Math.max(1, completedCount) / 7)));
-  const report = getWeekSummary(progress, latestReportWeek);
+  const report = getWeekSummary(progress, reportWeek ?? latestReportWeek);
 
   return (
     <div className="min-h-screen bg-[#f7f5ee] pb-12 text-dark">
@@ -212,7 +217,7 @@ export const Challenge30 = () => {
       <main className="mx-auto max-w-5xl px-4 py-6">
         <div className="grid grid-cols-3 gap-2 rounded-2xl border-3 border-dark bg-white p-2 shadow-neo">
           {[{ id: 'today', label: '今日训练', icon: Play }, { id: 'map', label: '30天地图', icon: Map }, { id: 'report', label: '成长报告', icon: Trophy }].map((item) => (
-            <button key={item.id} type="button" onClick={() => setView(item.id as typeof view)} className={`flex items-center justify-center gap-2 rounded-xl px-2 py-3 text-sm font-black ${view === item.id ? 'bg-dark text-white' : 'hover:bg-slate-100'}`}><item.icon className="h-4 w-4" /><span className="hidden sm:inline">{item.label}</span></button>
+            <button key={item.id} type="button" aria-label={item.label} onClick={() => setView(item.id as typeof view)} className={`flex items-center justify-center gap-2 rounded-xl px-2 py-3 text-sm font-black ${view === item.id ? 'bg-dark text-white' : 'hover:bg-slate-100'}`}><item.icon className="h-4 w-4" /><span className="hidden sm:inline">{item.label}</span></button>
           ))}
         </div>
 
@@ -252,7 +257,7 @@ export const Challenge30 = () => {
 
         {view === 'map' && <section className="mt-6"><div className="rounded-2xl border-3 border-dark bg-white p-6 shadow-neo"><h2 className="text-3xl font-black">30 天训练地图</h2><p className="mt-2 font-medium text-slate-600">每天约 8 分钟，完成当天才会打开下一天。</p></div><div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">{CHALLENGE_DAYS.map((item) => { const itemProgress = getDayProgress(progress, item.day); const locked = item.day > unlockedDay; const complete = Boolean(itemProgress.completedAt); return <button key={item.day} type="button" disabled={locked} onClick={() => selectDay(item.day)} className={`min-h-36 rounded-2xl border-3 border-dark p-4 text-left shadow-neo-sm transition-all ${complete ? 'bg-secondary text-white' : locked ? 'bg-slate-200 text-slate-400' : item.day === unlockedDay ? 'bg-primary text-white' : 'bg-white'}`}><div className="flex items-center justify-between"><span className="text-sm font-black">DAY {item.day}</span>{complete ? <Check className="h-5 w-5" /> : locked ? <Lock className="h-4 w-4" /> : <Circle className="h-4 w-4" />}</div><p className="mt-5 font-black leading-tight">{item.title}</p><p className="mt-2 text-xs font-bold opacity-70">{item.chapter.split(' · ')[0]}</p></button>; })}</div></section>}
 
-        {view === 'report' && <section className="mt-6 grid gap-5 md:grid-cols-2"><div className="rounded-2xl border-3 border-dark bg-white p-6 shadow-neo"><p className="text-sm font-black text-primary">第 {report.week} 周</p><h2 className="mt-2 text-3xl font-black">成长报告</h2>{report.completed === 0 ? <p className="mt-5 font-medium text-slate-600">完成训练后，这里会显示真实正确率和完成天数。</p> : <div className="mt-6 grid grid-cols-2 gap-3"><div className="rounded-xl border-2 border-dark bg-slate-50 p-4"><p className="text-3xl font-black">{report.completed}/{report.end - report.start + 1}</p><p className="text-sm font-bold text-slate-500">完成天数</p></div><div className="rounded-xl border-2 border-dark bg-slate-50 p-4"><p className="text-3xl font-black">{report.accuracy === null ? '—' : `${report.accuracy}%`}</p><p className="text-sm font-bold text-slate-500">真实正确率</p></div><div className="col-span-2 rounded-xl border-2 border-dark bg-green-50 p-4"><p className="font-black">本周已完成 {report.attempts} 次听音判断</p><p className="mt-1 text-sm font-medium text-green-900">继续完成训练，报告会自动更新。</p></div></div>}</div><div className="rounded-2xl border-3 border-dark bg-white p-6 shadow-neo"><h3 className="text-xl font-black">我的收藏</h3><p className="mt-1 text-sm font-medium text-slate-500">每完成一天，获得一张训练收藏。</p><div className="mt-5 grid grid-cols-4 gap-3">{progress.rewards.length ? progress.rewards.map((dayNumber) => { const reward = CHALLENGE_DAYS[dayNumber - 1].reward; return <div key={dayNumber} title={reward.name} className="flex aspect-square items-center justify-center rounded-xl border-2 border-dark bg-primary text-2xl font-black text-white shadow-neo-sm">{reward.symbol}</div>; }) : <p className="col-span-4 rounded-xl border-2 border-dashed border-slate-300 p-5 text-center font-medium text-slate-500">完成第 1 天后获得第一张收藏</p>}</div></div></section>}
+        {view === 'report' && <section className="mt-6 grid gap-5 md:grid-cols-2"><div className="rounded-2xl border-3 border-dark bg-white p-6 shadow-neo"><div className="flex items-center justify-between gap-3"><p className="text-sm font-black text-primary">第 {report.week} 周</p><select aria-label="选择报告周次" value={report.week} onChange={(event) => setReportWeek(Number(event.target.value))} className="rounded-lg border-2 border-dark bg-white px-2 py-1 text-sm font-bold">{Array.from({ length: latestReportWeek }, (_, index) => index + 1).map((week) => <option key={week} value={week}>第 {week} 周</option>)}</select></div><h2 className="mt-2 text-3xl font-black">成长报告</h2>{report.completed === 0 ? <p className="mt-5 font-medium text-slate-600">完成训练后，这里会显示真实正确率和完成天数。</p> : <div className="mt-6 grid grid-cols-2 gap-3"><div className="rounded-xl border-2 border-dark bg-slate-50 p-4"><p className="text-3xl font-black">{report.completed}/{report.end - report.start + 1}</p><p className="text-sm font-bold text-slate-500">完成天数</p></div><div className="rounded-xl border-2 border-dark bg-slate-50 p-4"><p className="text-3xl font-black">{report.accuracy === null ? '—' : `${report.accuracy}%`}</p><p className="text-sm font-bold text-slate-500">真实正确率</p></div><div className="col-span-2 rounded-xl border-2 border-dark bg-green-50 p-4"><p className="font-black">本周已完成 {report.attempts} 次听音判断</p><p className="mt-1 text-sm font-medium text-green-900">继续完成训练，报告会自动更新。</p></div></div>}</div><div className="rounded-2xl border-3 border-dark bg-white p-6 shadow-neo"><h3 className="text-xl font-black">我的收藏</h3><p className="mt-1 text-sm font-medium text-slate-500">每完成一天，获得一张训练收藏。</p><div className="mt-5 grid grid-cols-4 gap-3">{progress.rewards.length ? progress.rewards.map((dayNumber) => { const reward = CHALLENGE_DAYS[dayNumber - 1].reward; return <div key={dayNumber} title={reward.name} className="flex aspect-square items-center justify-center rounded-xl border-2 border-dark bg-primary text-2xl font-black text-white shadow-neo-sm">{reward.symbol}</div>; }) : <p className="col-span-4 rounded-xl border-2 border-dashed border-slate-300 p-5 text-center font-medium text-slate-500">完成第 1 天后获得第一张收藏</p>}</div></div></section>}
       </main>
     </div>
   );

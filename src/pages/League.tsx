@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ArrowLeft, Trophy, ChevronUp, Zap, Crown, Medal, Star, TrendingUp, Target } from 'lucide-react';
@@ -42,11 +42,7 @@ export const League = () => {
   const [leaderboard, setLeaderboard] = useState<LeaderboardUser[]>([]);
   const [userRank, setUserRank] = useState<number>(0);
 
-  useEffect(() => {
-    loadData();
-  }, [user]);
-
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setLoading(true);
     
     try {
@@ -73,7 +69,9 @@ export const League = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [user]);
+
+  useEffect(() => { void loadData(); }, [loadData]);
 
   // 渲染头像
   const renderAvatar = (avatarUrl: string | null, username: string | null, size: string = 'w-10 h-10') => {

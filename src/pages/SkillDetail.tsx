@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ArrowLeft, Play, Lock, CheckCircle, Star, Sparkles, Clock } from 'lucide-react';
@@ -45,23 +45,23 @@ export const SkillDetail = () => {
   const [lessonProgress, setLessonProgress] = useState<Map<string, LessonProgress>>(new Map());
   const [loading, setLoading] = useState(true);
 
+  const [failed, setFailed] = useState(false);
+  const request = useRef(0);
   const loadSkillData = useCallback(async () => {
+    const current = ++request.current;
     setLoading(true);
+    setFailed(false);
     try {
       // 加载技能信息
       const { data: skillData, error: skillError } = await supabase
         .from('skills')
         .select('*')
         .eq('id', skillId)
-        .single();
-
-      if (skillError) {
-        console.error('[SkillDetail] Error loading skill:', skillError);
-        setLoading(false);
-        return;
-      }
-
+        .maybeSingle();
+      if (request.current !== current) return;
+      if (skillError) throw skillError;
       setSkill(skillData);
+      if (!skillData) return;
 
       // 加载课程列表
       const { data: lessonsData, error: lessonsError } = await supabase
@@ -70,19 +70,19 @@ export const SkillDetail = () => {
         .eq('skill_id', skillId)
         .order('lesson_order');
 
-      if (lessonsError) {
-        console.error('[SkillDetail] Error loading lessons:', lessonsError);
-      }
-
+      if (request.current !== current) return;
+      if (lessonsError) throw lessonsError;
       setLessons(lessonsData || []);
 
       // 加载用户进度
       if (user) {
-        const { data: progressData } = await supabase
+        const { data: progressData, error: progressError } = await supabase
           .from('user_lesson_progress')
           .select('*')
           .eq('user_id', user.id);
 
+        if (request.current !== current) return;
+        if (progressError) throw progressError;
         const progressMap = new Map<string, LessonProgress>();
         progressData?.forEach((p: any) => {
           progressMap.set(p.lesson_id, p);
@@ -101,10 +101,10 @@ export const SkillDetail = () => {
         }
         setLessonProgress(progressMap);
       }
-    } catch (err) {
-      console.error('[SkillDetail] Error:', err);
+    } catch {
+      if (current === request.current) setFailed(true);
     } finally {
-      setLoading(false);
+      if (current === request.current) setLoading(false);
     }
   }, [skillId, user]);
 
@@ -206,14 +206,15 @@ export const SkillDetail = () => {
     );
   }
 
-  if (!skill) {
+  if (failed || !skill) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-light-bg pattern-grid-lg p-4">
         <Card className="!p-8 text-center">
           <div className="w-16 h-16 mx-auto mb-4 bg-slate-100 rounded-2xl border-3 border-dark flex items-center justify-center">
             <span className="text-3xl">❓</span>
           </div>
-          <p className="text-slate-500 font-bold mb-4">技能未找到</p>
+          <p className="text-slate-500 font-bold mb-4">{failed ? '暂时无法加载技能和课程，请检查网络。' : '技能未找到'}</p>
+          {failed && <Button className="mb-3 mx-auto" onClick={refreshData}>重试</Button>}
           <Link to="/learn">
             <Button>返回学习中心</Button>
           </Link>

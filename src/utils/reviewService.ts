@@ -1,3 +1,4 @@
+import { localDateKey, parseLocalDate } from './localDate';
 /**
  * 复习服务
  * 处理复习计划的创建、更新和查询
@@ -45,7 +46,7 @@ export async function updateReviewSchedule(
           easeFactor: existing.ease_factor,
           intervalDays: existing.interval_days,
           repetitions: existing.repetitions,
-          nextReviewDate: new Date(existing.next_review_date),
+          nextReviewDate: parseLocalDate(existing.next_review_date),
         },
         quality
       );
@@ -56,8 +57,8 @@ export async function updateReviewSchedule(
           ease_factor: result.easeFactor,
           interval_days: result.intervalDays,
           repetitions: result.repetitions,
-          next_review_date: result.nextReviewDate.toISOString().split('T')[0],
-          last_review_date: today.toISOString().split('T')[0],
+          next_review_date: localDateKey(result.nextReviewDate),
+          last_review_date: localDateKey(today),
           last_quality: quality,
           total_reviews: existing.total_reviews + 1,
           correct_count: quality >= 3 ? existing.correct_count + 1 : existing.correct_count,
@@ -91,8 +92,8 @@ export async function updateReviewSchedule(
           ease_factor: result.easeFactor,
           interval_days: result.intervalDays,
           repetitions: result.repetitions,
-          next_review_date: result.nextReviewDate.toISOString().split('T')[0],
-          last_review_date: today.toISOString().split('T')[0],
+          next_review_date: localDateKey(result.nextReviewDate),
+          last_review_date: localDateKey(today),
           last_quality: quality,
           total_reviews: 1,
           correct_count: quality >= 3 ? 1 : 0,
@@ -121,7 +122,7 @@ export async function getTodayReviewCount(userId: string): Promise<number> {
       .from('user_review_schedule')
       .select('*', { count: 'exact', head: true })
       .eq('user_id', userId)
-      .lte('next_review_date', today.toISOString().split('T')[0]);
+      .lte('next_review_date', localDateKey(today));
 
     if (error) {
       console.error('[ReviewService] Error getting count:', error);
@@ -138,7 +139,19 @@ export async function getTodayReviewCount(userId: string): Promise<number> {
 /**
  * 记录答题统计（用于薄弱点分析）
  */
-export async function recordQuestionStat(
+// Serialize repeated answers to the same key to avoid losing a fast second answer.
+const pendingStats = new Map<string, Promise<void>>();
+export function recordQuestionStat(...args: Parameters<typeof persistQuestionStat>): Promise<void> {
+  const key = JSON.stringify(args.slice(0, 3));
+  const previous = pendingStats.get(key) || Promise.resolve();
+  const next = previous.then(() => persistQuestionStat(...args)).finally(() => {
+    if (pendingStats.get(key) === next) pendingStats.delete(key);
+  });
+  pendingStats.set(key, next);
+  return next;
+}
+
+async function persistQuestionStat(
   userId: string,
   questionType: 'note' | 'interval' | 'chord',
   targetValue: string,
@@ -168,7 +181,7 @@ export async function recordQuestionStat(
         ? ((existing.avg_response_time || 0) * existing.attempts + responseTime) / newAttempts
         : existing.avg_response_time;
 
-      await supabase
+      const { error } = await supabase
         .from('user_question_stats')
         .update({
           attempts: newAttempts,
@@ -178,9 +191,10 @@ export async function recordQuestionStat(
           updated_at: new Date().toISOString(),
         })
         .eq('id', existing.id);
+      if (error) throw error;
     } else {
       // 创建新统计
-      await supabase
+      const { error } = await supabase
         .from('user_question_stats')
         .insert({
           user_id: userId,
@@ -191,6 +205,7 @@ export async function recordQuestionStat(
           avg_response_time: responseTime || null,
           last_attempt_at: new Date().toISOString(),
         });
+      if (error) throw error;
     }
   } catch (err) {
     console.error('[ReviewService] Error recording question stat:', err);
